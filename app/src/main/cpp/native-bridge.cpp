@@ -1186,17 +1186,8 @@ struct RefreshWaitOp : public RLOp_Void_Void {
 // 每帧循环会撞它们，撞一次就跳一次、循环推进不下去，表现出来就是画面停住。
 // ---------------------------------------------------------------------------
 
-// 参数元数不固定的指令（Sys 151 有 9 个参数、Sys 152 有 11 个）：走上游给
-// 「特殊情形」准备的逃生口，**不解析参数**直接吞掉，避免把后续字节码喂错。
-// 语义待反推；先让它别卡，并把实参原样打进日志供分析。
-// Sys 151 / 152：LBEX 小游戏的**输入轮询**（把「当前按下的鼠标键 / 键位」写进脚本
-// 给的引用里）。脚本原文：
-//     SEEN7310: op<1:4:151, 0>(intD[101], 5, 4, 49, 0, 1, 2, 3, 100)
-//     SEEN7310: op<1:4:152, 0>(intD[109], 81..89, 80)
-//     SEEN7420: if (intD[101] == 1) { intL[0] = objbtn_select(); if (intL[0] < 0) 挥棒 }
-// 也就是说小游戏的「挥棒」完全依赖 intD[101] 被每帧刷新。原来我们把它当「忽略」
-// 丢掉了 → intD[101] 恒为 0 → 挥棒分支永不执行，而且帧循环也走不下去。
-// 参数元数不定，所以和 LbIgnoreRawArgs 一样走 SpecialCase：自己解析第一个参数（引用）。
+// LBEX 的 Sys151 有两类调用。SEEN7310 的 intD[101] 是棒球挥棒输入。
+// SEEN9022 等菜单把方向表写进连续 intL，鼠标由脚本另读 Sys133。
 class LbInputPollOp : public RLOp_SpecialCase {
  public:
   explicit LbInputPollOp(bool mouse) : mouse_(mouse) {}
@@ -1208,6 +1199,8 @@ class LbInputPollOp : public RLOp_SpecialCase {
                        libreallive::ExpressionPiecesVector& output) override {
     unsigned int pos = 0;
     IntReference_T::ParseParameters(pos, input, output);
+    while (mouse_ && pos < input.size())
+      IntConstant_T::ParseParameters(pos, input, output);
   }
 
   void operator()(RLMachine& machine,
@@ -1216,6 +1209,22 @@ class LbInputPollOp : public RLOp_SpecialCase {
     if (!params.empty()) {
       unsigned int pos = 0;
       IntReferenceIterator ref = IntReference_T::getData(machine, params, pos);
+      // SEEN9022: intL[20..25] = up, left, 65, down, right, 66.
+      // 误写 intL[20]=鼠标按下，会覆盖 X 的命中结果，强制切换到前一角色。
+      if (mouse_ && ref.type() == libreallive::INTL_LOCATION_IN_BYTECODE) {
+        auto& events = static_cast<AndroidEventSystem&>(machine.system().event());
+        const int first = ref.location();
+        if (first >= 0 && first < 40 &&
+            params.size() - pos <= static_cast<size_t>(40 - first)) {
+          while (pos < params.size()) {
+            const int code = IntConstant_T::getData(machine, params, pos);
+            *ref = events.PollMenuKey(code);
+            ++ref;
+          }
+        }
+        machine.AdvanceInstructionPointer();
+        return;
+      }
       int value = 0;
       if (mouse_) {
         // 脚本判挥棒用的是 `intD[101] == 1`（见 SEEN7420），所以这里必须报「按下」：

@@ -1,0 +1,1 @@
+{"type":"verification","date":"2026-12-12","content":"测试版真机复现点击角色框 X 和右键均进入 SEEN9022 第 620 行上一角色。Sys151 的 intL 菜单方向查询分槽写回，避免混入鼠标按下，保留 intD 挥棒。65、66 未确认，维持未按下。MSVC menu_keys_test、离线 assembleDebug 通过，待安装后验证。"}

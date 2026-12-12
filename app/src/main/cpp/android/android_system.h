@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "android/opening_input.h"
+#include "android/menu_keys.h"
 #include "systems/base/event_system.h"
 #include "systems/base/sound_system.h"
 #include "systems/base/system.h"
@@ -114,6 +115,7 @@ class AndroidEventSystem : public EventSystem {
    * 键码表里的键（49/65/66/80..89/100 等）根本无从查询。
    */
   bool IsKeyHeld(int rl_key_code) const;
+  int PollMenuKey(int code) { return menu_keys_.Poll(code); }
 
   /** 鼠标键当前是否被按住（1 = 左键，2 = 右键）。 */
   bool IsMouseButtonHeld(int button) const;
@@ -150,6 +152,7 @@ class AndroidEventSystem : public EventSystem {
   // "按住跳过"的判定来源）。
   bool shift_pressed_ = false;
   rlvm_android::OpeningInput opening_;
+  rlvm_android::MenuKeys menu_keys_;
   // 当前按住的键（只按 RLKEY 码存；脚本用到的码都在 0..100 与 273..306 区间）。
   static constexpr int kMaxKeyCode = 512;
   bool key_held_[kMaxKeyCode] = {};

@@ -191,7 +191,9 @@ void AndroidEventSystem::ExecuteEventSystem(RLMachine& machine) {
     std::lock_guard<std::mutex> lock(queue_mutex_);
     keys.swap(pending_keys_);
   }
+  menu_keys_.BeginFrame();
   for (const PendingKey& key : keys) {
+    menu_keys_.OnKey(key.code, key.pressed);
     if (key.code == RLKEY_LSHIFT || key.code == RLKEY_RSHIFT) {
       shift_pressed_ = key.pressed;
     } else if (key.code == RLKEY_LCTRL || key.code == RLKEY_RCTRL) {
