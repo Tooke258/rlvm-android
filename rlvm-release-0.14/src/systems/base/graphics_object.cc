@@ -157,18 +157,15 @@ GraphicsObject::GraphicsObject(const GraphicsObject& rhs) : impl_(rhs.impl_) {
 GraphicsObject::~GraphicsObject() { DeleteObjectMutators(); }
 
 GraphicsObject& GraphicsObject::operator=(const GraphicsObject& obj) {
-  DeleteObjectMutators();
-  impl_ = obj.impl_;
+  // The script can copy a slot onto itself. Never delete the source's
+  // mutators before cloning, including when the source is one of our children.
+  if (this == &obj) return *this;
 
-  if (obj.object_data_) {
-    object_data_.reset(obj.object_data_->Clone());
-    object_data_->set_owned_by(*this);
-  } else {
-    object_data_.reset();
-  }
-
-  for (auto const& mutator : obj.object_mutators_)
-    object_mutators_.emplace_back(mutator->Clone());
+  GraphicsObject copy(obj);
+  impl_.swap(copy.impl_);
+  object_data_.swap(copy.object_data_);
+  object_mutators_.swap(copy.object_mutators_);
+  if (object_data_) object_data_->set_owned_by(*this);
 
   return *this;
 }

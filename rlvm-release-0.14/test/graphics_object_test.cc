@@ -361,6 +361,13 @@ TEST_F(GraphicsObjectTest, ObjectMutatorCopy) {
   EXPECT_TRUE(system.graphics().GetObject(1, 18).IsMutatorRunningMatching(
       -1, "objEveColLevel"));
 
+  // Same-slot copy must preserve the running mutation and object identity.
+  GraphicsObject& original = system.graphics().GetObject(1, 18);
+  GraphicsObjectData* data = &original.GetObjectData();
+  system.graphics().SetObject(1, 18, original);
+  EXPECT_EQ(data, &original.GetObjectData());
+  EXPECT_TRUE(original.IsMutatorRunningMatching(-1, "objEveColLevel"));
+
   system.graphics().ClearAndPromoteObjects();
 
   EXPECT_TRUE(system.graphics().GetObject(0, 18).IsMutatorRunningMatching(

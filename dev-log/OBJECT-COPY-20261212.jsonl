@@ -1,0 +1,1 @@
+{"date":"2026-12-12","content":"GraphicsObject 先构造副本再替换旧内容并重绑 owner，同槽直接返回。MSVC 桩检查对象身份、动画独立、归属、空对象替换。补充上游 GTest 未运行。assembleDebug 成功。","type":"verification"}

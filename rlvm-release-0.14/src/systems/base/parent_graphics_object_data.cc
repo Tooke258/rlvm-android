@@ -79,7 +79,7 @@ GraphicsObjectData* ParentGraphicsObjectData::Clone() const {
 
   for (int i = 0; i < size; ++i) {
     if (objects_.exists(i)) {
-      cloned->objects_[i] = GraphicsObject(objects_[i]);
+      cloned->objects_[i] = objects_[i];
     }
   }
 
