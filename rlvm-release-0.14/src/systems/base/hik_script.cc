@@ -261,7 +261,8 @@ void HIKScript::LoadHikFile(System& system, const fs::path& file) {
     for (Animation& animation : layer.animations) {
       animation.total_time = 0;
       for (Frame& frame : animation.frames) {
-        animation.total_time += frame.frame_length_ms;
+        if (frame.frame_length_ms > 0)
+          animation.total_time += frame.frame_length_ms;
       }
     }
   }
@@ -275,7 +276,7 @@ void HIKScript::EnsureUploaded() {
   for (Layer& layer : layers_) {
     for (Animation& animation : layer.animations) {
       for (Frame& frame : animation.frames) {
-        frame.surface->EnsureUploaded();
+        if (frame.surface) frame.surface->EnsureUploaded();
       }
     }
   }

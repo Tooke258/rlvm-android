@@ -27,6 +27,7 @@
 #ifndef SRC_SYSTEMS_BASE_HIK_RENDERER_H_
 #define SRC_SYSTEMS_BASE_HIK_RENDERER_H_
 
+#include <cstddef>
 #include <memory>
 #include <vector>
 
@@ -61,16 +62,16 @@ class HIKRenderer {
 
   // Time when this HIK renderer was loaded (in ms since startup). Used for
   // animation.
-  int creation_time_;
+  unsigned creation_time_;
 
   // Bytecode controllable offset.
   int x_offset_;
   int y_offset_;
 
   struct LayerData {
-    explicit LayerData(int time);
-    int animation_num_;
-    int animation_start_time_;
+    explicit LayerData(unsigned time);
+    std::size_t animation_num_;
+    unsigned animation_start_time_;
   };
 
   // Which animation frame to use per layer. Defaults to zero.

@@ -29,6 +29,7 @@
 
 #include <boost/filesystem.hpp>
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -79,8 +80,8 @@ class HIKScript {
     // Unknown
     int i_30102;
 
-    // The sum of all |frame_length_ms| in frames.
-    int total_time;
+    // Sum of positive frame durations in milliseconds.
+    std::uint64_t total_time;
   };
 
   // The contents of the 20000 keys.
