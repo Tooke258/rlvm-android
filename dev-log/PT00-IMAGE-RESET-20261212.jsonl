@@ -1,0 +1,1 @@
+{"content":"每条模拟指令都会写历史环，旧 int 计数存在溢出风险。切换镜像时清空历史、命令行缓存和故障状态。离线 assembleDebug 通过，x86 MSVC session_test 覆盖 INT_MAX 边界与二次初始化，x87_test 1720 例全部通过。","type":"verification","date":"2026-12-12"}

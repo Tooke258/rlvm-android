@@ -68,8 +68,9 @@ static CPU cpu;
 #define STUB_MAX 256
 static char g_stub_name[STUB_MAX][64];
 static int g_stub_count = 0;
-static int g_stub_hits[STUB_MAX];
+static unsigned g_stub_hits[STUB_MAX];
 
+static uint32_t g_command_line;
 static uint32_t g_heap_ptr = 0x11400000u; /* CRT 堆的假实现：bump allocator */
 
 /* TIB 影子区：`fs:[x]` 一律映射到 TIB_BASE+x。
@@ -538,7 +539,7 @@ static int g_verbose = 0;
 /* 最近执行过的指令地址（环形），失败时打出来用于回溯 */
 #define EMU_HIST 32
 static uint32_t g_hist[EMU_HIST];
-static int g_hist_n = 0;
+static uint64_t g_hist_n = 0;
 static void hist_add(uint32_t eip) { g_hist[g_hist_n++ % EMU_HIST] = eip; }
 static void hist_dump(void) {
   int cnt = g_hist_n < EMU_HIST ? g_hist_n : EMU_HIST;
@@ -567,7 +568,7 @@ static struct {
   uint32_t stk[6];  /* esp .. esp+0x14 */
   int valid;
 } g_watch_ring[WATCH_RING];
-static int g_watch_pos = 0;
+static uint64_t g_watch_pos = 0;
 
 static void watch_record(void) {
   int k = g_watch_pos++ % WATCH_RING;
@@ -612,7 +613,7 @@ static void watch_dump_ring(void) {
  * 恰好就是那次调用读过的槽位 —— 拿去和 PC 侧 --full 的 intD 逐项对比即可。 */
 #define INTDRD_RING 512
 static struct { uint32_t idx, val, eip; } g_intd_ring[INTDRD_RING];
-static int g_intd_ring_pos = 0;
+static uint64_t g_intd_ring_pos = 0;
 
 static void intd_ring_add(uint32_t idx, uint32_t val, uint32_t eip) {
   int k = g_intd_ring_pos++ % INTDRD_RING;
@@ -1208,9 +1209,11 @@ static int stub_call(int idx) {
   } else if (stub_is(idx, "GetCurrentProcess") || stub_is(idx, "GetCurrentThreadId")) {
     cpu.eax = 1;
   } else if (stub_is(idx, "GetCommandLineA")) {
-    static uint32_t s = 0;
-    if (!s) { s = guest_alloc(4); g_mem[s - GUEST_BASE] = 0; }
-    cpu.eax = s;
+    if (!g_command_line) {
+      g_command_line = guest_alloc(4);
+      wr8(g_command_line, 0);
+    }
+    cpu.eax = g_command_line;
   } else if (stub_is(idx, "HeapCreate") || stub_is(idx, "GetProcessHeap")) {
     cpu.eax = 0x00d00000u;
   } else if (stub_is(idx, "HeapAlloc")) {
@@ -1906,12 +1909,15 @@ static void run_crt_initializers(void) {
   fprintf(stderr, "[pt00] CRT initializers attempted: %d\n", n);
 }
 
-int pt00_emu_load_image(const void *data, unsigned size) {
-  emu_install_fault_handler();
-  if (!g_mem) {
-    g_mem = (uint8_t *)calloc(1, GUEST_SIZE);
-    if (!g_mem) return -1;
-  }
+/* Keep allocations for reuse, but no pointer into the previous guest heap
+ * or diagnostic history is valid after loading another image. */
+static void reset_guest_image(void) {
+  g_command_line = 0;
+  g_hist_n = g_watch_pos = g_intd_ring_pos = 0;
+  g_eip_ring_pos = 0;
+  memset(g_eip_ring, 0, sizeof(g_eip_ring));
+  g_last_hit_step_limit = 0;
+  g_seg_fs = 0;
   memset(g_mem, 0, GUEST_SIZE);
   memset(&cpu, 0, sizeof(cpu));
   fp_reset(0x027f); /* 新镜像从宿主默认控制字开始，不继承上一次运行 */
@@ -1923,6 +1929,15 @@ int pt00_emu_load_image(const void *data, unsigned size) {
   g_frame_n = 0;
   g_steps = 0;
   g_last_rc = -1;
+}
+
+int pt00_emu_load_image(const void *data, unsigned size) {
+  emu_install_fault_handler();
+  if (!g_mem) {
+    g_mem = (uint8_t *)calloc(1, GUEST_SIZE);
+    if (!g_mem) return -1;
+  }
+  reset_guest_image();
   int entry = load_pe_bytes((const uint8_t *)data, (long)size);
   if (entry < 0) return -2;
   cpu.esp = 0x10200000u;
