@@ -48,6 +48,7 @@
 #include "android/log_redirect.h"
 #include "android/logic_clock.h"
 #include "android/baseball_options.h"
+#include "android/mem201.h"
 #include "android/game_clock.h"
 #include "android/mov_probe.h"
 #include "android/mov_player.h"
@@ -1296,6 +1297,20 @@ class LbIgnoreRawArgs : public RLOp_SpecialCase {
   const char* label_;
 };
 
+// Mem 201 overload 0: count, integer keys, in-place integer payload.
+struct Mem201 : RLOp_Void_3<IntConstant_T, IntReference_T, IntReference_T> {
+  void operator()(RLMachine&, int count, IntReferenceIterator keys,
+                  IntReferenceIterator values) override {
+    if (!rlvm_android::ValidSortRange(keys.location(), count, SIZE_OF_MEM_BANK) ||
+        !rlvm_android::ValidSortRange(values.location(), count, SIZE_OF_MEM_BANK))
+      return;
+    rlvm_android::SortMem201(count, keys, values, scratch_);
+  }
+
+ private:
+  std::vector<rlvm_android::SortEntry> scratch_;
+};
+
 // ChildObjAdapter consumes the parent index and advances the IP. The
 // remaining arguments select a child and a pattern offset within its GAN.
 struct LbChildObj1058 : public RLOp_Void_2<IntConstant_T, IntConstant_T> {
@@ -1456,14 +1471,7 @@ class AndroidRLMachine : public RLMachine {
       module->AddOpcode(1, 0, "refresh_wait_frame", new RefreshWaitOp());
     } else if (module != nullptr && module->module_type() == 1 &&
                module->module_number() == 11) {
-      // Mem 201：`Mem201(个数, 键数组, 下标数组)`。全库仅一处调用，从消费端
-      // （`farcall(7500, 2, {intA[i]})` 把值当**实体下标**用）反推，它应该是
-      // 「按键数组给下标数组排序」的 argsort。真实现要用上游的
-      // IntReference_T/IntReferenceIterator（还没接对头），这里先吞掉：
-      // 脚本调用前已把 intA[0..21] 填成 0..21，忽略它 = 保持下标顺序，
-      // z 序可能不对但循环不再卡死。
-      module->AddOpcode(201, 0, "lb_ignore_mem201",
-                        new LbIgnoreRawArgs(11, 201, "Mem201"));
+      module->AddOpcode(201, 0, "mem201", new Mem201());
     } else if (module != nullptr && module->module_type() == 1 &&
                module->module_number() == 4) {
       // 151/152 = LBEX 的输入轮询（见 LbInputPollOp 的注释）：必须真的写回引用，
