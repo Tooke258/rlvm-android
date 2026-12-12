@@ -1,0 +1,1 @@
+{"content":"静态核对脚本 2:81:1058/1 共 12 处，ChildObjAdapter 消费父号并推进 IP。PT00 将方向映射为 +24 镜像和 +25 帧偏移，四组本地素材的 0..16 步长 4 共 80 次图案范围核对通过。只给收到偏移指令的 GAN 调整取帧原点，不改存档格式，偏移需脚本重设。两次离线 assembleDebug 均成功。MSVC gan_pattern、gan_timing、mirrored_object 和 logic_clock 测试通过。按用户要求不再使用 ADB，最终包未安装，实际跑动方向和性能待实机验证。","date":"2026-12-12","type":"verification"}

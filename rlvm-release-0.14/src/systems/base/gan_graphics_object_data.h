@@ -59,6 +59,11 @@ class GanGraphicsObjectData : public GraphicsObjectData {
 
   void LoadGANData();
 
+  void SetPatternOffset(int offset) {
+    has_pattern_offset_ = true;
+    pattern_offset_ = offset;
+  }
+
   virtual int PixelWidth(const GraphicsObject& rendering_properties) override;
   virtual int PixelHeight(const GraphicsObject& rendering_properties) override;
 
@@ -118,6 +123,11 @@ class GanGraphicsObjectData : public GraphicsObjectData {
   std::string gan_filename_;
   std::string img_filename_;
 
+  int FramePattern(int base) const;
+  // Zero selects the first directional group. Distinguish it from
+  // ordinary GANs that never received the child-object command.
+  bool has_pattern_offset_ = false;
+  int pattern_offset_ = 0;
   int current_set_;
   int current_frame_;
   int time_at_last_frame_change_;

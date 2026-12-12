@@ -58,6 +58,8 @@
 #include "machine/dump_scenario.h"
 #include "machine/long_operation.h"
 #include "machine/rlmachine.h"
+#include "modules/module_obj.h"
+#include "systems/base/gan_graphics_object_data.h"
 #include "machine/rlmodule.h"
 #include "machine/rloperation.h"
 #include "machine/memory.h"
@@ -1326,21 +1328,16 @@ struct LbWavLoadByName : public RLOp_Void_2<IntConstant_T, StrConstant_T> {
   }
 };
 
-// ChildObjFg(2:81) 1058：LBEX 小游戏给**子对象**设属性（参数里带实体记录字段 +25）。
-// RLVM 的对象函数表在这一段是断的（1038 之后直接跳到 1064），映射表里没有 1058。
-// 这里先「记录参数 + 忽略」：RLVM 对未知 opcode 本来就是跳过，所以推进不受影响，
-// 但把取值打出来，供以后按真实语义实现。
-struct LbChildObj1058
-    : public RLOp_Void_3<IntConstant_T, IntConstant_T, IntConstant_T> {
-  void operator()(RLMachine& machine, int a, int b, int c) {
-    static std::set<std::string> logged;
-    std::ostringstream os;
-    os << a << "," << b << "," << c;
-    if (logged.size() < 12 && logged.insert(os.str()).second) {
-      std::cout << "[lb-ext] ChildObjFg(2:81):1058(" << a << ", " << b << ", "
-                << c << ") 暂按忽略处理（记录备查）" << std::endl;
-    }
-    machine.AdvanceInstructionPointer();
+// ChildObjAdapter consumes the parent index and advances the IP. The
+// remaining arguments select a child and a pattern offset within its GAN.
+struct LbChildObj1058 : public RLOp_Void_2<IntConstant_T, IntConstant_T> {
+  void operator()(RLMachine& machine, int child, int offset) override {
+    GraphicsObject& object = GetGraphicsObject(machine, this, child);
+    if (!object.has_object_data()) return;
+    auto* gan = dynamic_cast<GanGraphicsObjectData*>(&object.GetObjectData());
+    if (!gan) return;
+    gan->SetPatternOffset(offset);
+    machine.system().graphics().mark_object_state_as_dirty();
   }
 };
 
@@ -1596,7 +1593,7 @@ class AndroidRLMachine : public RLMachine {
                module->module_number() == 81) {
       // ChildObjFg：LBEX 小游戏用的子对象属性（RLVM 表里缺 1058）。
       module->AddOpcode(1058, 1, "lb_child_obj_1058",
-                        new LbIgnoreRawArgs(81, 1058, "ChildObjFg属性"));
+                        new LbChildObj1058());
     } else if (module != nullptr && module->module_type() == 0 &&
                module->module_number() == 2) {
       // Sel 模块缺的 objbtn 组（见上面的长注释）。

@@ -34,6 +34,7 @@
 
 #include "systems/base/gan_graphics_object_data.h"
 #include "systems/base/gan_timing.h"
+#include "systems/base/gan_pattern.h"
 
 #include <boost/serialization/export.hpp>
 #include <boost/filesystem/fstream.hpp>
@@ -218,12 +219,18 @@ void GanGraphicsObjectData::ThrowBadFormat(const std::string& file_name,
   throw rlvm::Exception(oss.str());
 }
 
+int GanGraphicsObjectData::FramePattern(int base) const {
+  if (!has_pattern_offset_) return base;
+  return ResolveGanPattern(base, pattern_offset_, image_ ? image_->GetNumPatterns() : 0);
+}
+
 int GanGraphicsObjectData::PixelWidth(
     const GraphicsObject& rendering_properties) {
   if (current_set_ != -1 && current_frame_ != -1) {
     const Frame& frame = animation_sets.at(current_set_).at(current_frame_);
-    if (frame.pattern != -1) {
-      const Surface::GrpRect& rect = image_->GetPattern(frame.pattern);
+    const int pattern = FramePattern(frame.pattern);
+    if (pattern >= 0) {
+      const Surface::GrpRect& rect = image_->GetPattern(pattern);
       return int(rendering_properties.GetWidthScaleFactor() *
                  rect.rect.width());
     }
@@ -236,8 +243,9 @@ int GanGraphicsObjectData::PixelHeight(
     const GraphicsObject& rendering_properties) {
   if (current_set_ != -1 && current_frame_ != -1) {
     const Frame& frame = animation_sets.at(current_set_).at(current_frame_);
-    if (frame.pattern != -1) {
-      const Surface::GrpRect& rect = image_->GetPattern(frame.pattern);
+    const int pattern = FramePattern(frame.pattern);
+    if (pattern >= 0) {
+      const Surface::GrpRect& rect = image_->GetPattern(pattern);
       return int(rendering_properties.GetHeightScaleFactor() *
                  rect.rect.height());
     }
@@ -270,7 +278,7 @@ std::shared_ptr<const Surface> GanGraphicsObjectData::CurrentSurface(
   if (current_set_ != -1 && current_frame_ != -1) {
     const Frame& frame = animation_sets.at(current_set_).at(current_frame_);
 
-    if (frame.pattern != -1) {
+    if (FramePattern(frame.pattern) >= 0) {
       // We are currently rendering an animation AND the current frame says to
       // render something to the screen.
       return image_;
@@ -315,8 +323,9 @@ Rect GanGraphicsObjectData::SrcRect(const GraphicsObject& go) {
 
   if (current_set_ != -1 && current_frame_ != -1) {
     const Frame& frame = animation_sets.at(current_set_).at(current_frame_);
-    if (frame.pattern != -1) {
-      return image_->GetPattern(frame.pattern).rect;
+    const int pattern = FramePattern(frame.pattern);
+    if (pattern >= 0) {
+      return image_->GetPattern(pattern).rect;
     }
     return Rect();
   }
@@ -326,6 +335,11 @@ Rect GanGraphicsObjectData::SrcRect(const GraphicsObject& go) {
 Point GanGraphicsObjectData::DstOrigin(const GraphicsObject& go) {
   if (current_set_ != -1 && current_frame_ != -1) {
     const Frame& frame = animation_sets.at(current_set_).at(current_frame_);
+    const int pattern = FramePattern(frame.pattern);
+    if (has_pattern_offset_ && pattern >= 0 && !go.origin_x() && !go.origin_y()) {
+      const auto& rect = image_->GetPattern(pattern);
+      return Point(rect.originX, rect.originY) - Size(frame.x, frame.y);
+    }
     return GraphicsObjectData::DstOrigin(go) - Size(frame.x, frame.y);
   }
   return GraphicsObjectData::DstOrigin(go);
@@ -335,7 +349,7 @@ int GanGraphicsObjectData::GetRenderingAlpha(const GraphicsObject& go,
                                              const GraphicsObject* parent) {
   if (current_set_ != -1 && current_frame_ != -1) {
     const Frame& frame = animation_sets.at(current_set_).at(current_frame_);
-    if (frame.pattern != -1) {
+    if (FramePattern(frame.pattern) >= 0) {
       // Calculate the combination of our frame alpha with the current object
       // alpha.
       float parent_alpha = parent ? (parent->GetComputedAlpha() / 255.0f) : 1;
@@ -357,6 +371,7 @@ void GanGraphicsObjectData::ObjectInfo(std::ostream& tree) {
   tree << " sets=" << animation_sets.size() << " cur=" << current_set_ << "/"
        << current_frame_;
   size_t n0 = animation_sets.empty() ? 0 : animation_sets[0].size();
+  if (has_pattern_offset_) tree << " offset=" << pattern_offset_;
   tree << " set0frames=" << n0;
   if (n0) tree << " patt0=" << animation_sets[0][0].pattern;
   tree << endl;
