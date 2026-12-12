@@ -26,8 +26,9 @@ class SafFileSystem(private val context: Context, private val treeUri: Uri) {
 
     private val treeDocumentId: String = DocumentsContract.getTreeDocumentId(treeUri)
 
-    /** 请求的相对路径 -> 已解析的 documentId；值为 null 表示解析失败（负缓存）。 */
-    private val resolved = HashMap<String, String?>()
+    /** 请求的相对路径 -> 已解析的 documentId，未命中单独缓存，创建文档后统一清除。 */
+    private val resolved = HashMap<String, String>()
+    private val missing = HashSet<String>()
 
     // -- native 回调 --------------------------------------------------------
 
@@ -98,6 +99,7 @@ class SafFileSystem(private val context: Context, private val treeUri: Uri) {
      * ContentResolver 建文档。父目录不存在时逐级创建——游戏首次存档时
      * SAVEDATA/ 可能还不存在。
      */
+    @Synchronized
     fun createFd(relPath: String): Int {
         val parts = relPath.split('/').filter { it.isNotEmpty() }
         if (parts.isEmpty()) return -1
@@ -114,7 +116,10 @@ class SafFileSystem(private val context: Context, private val treeUri: Uri) {
                 ) ?: return -1
                 DocumentsContract.getDocumentId(created)
             }
-            val pfd = resolver.openFileDescriptor(buildDocumentUri(docId), "rw") ?: return -1
+            // native 只从头写入，不会另行截断。短存档覆盖长存档时不能保留旧尾部。
+            missing.clear()
+            resolved[relPath] = docId
+            val pfd = resolver.openFileDescriptor(buildDocumentUri(docId), "rwt") ?: return -1
             pfd.detachFd()
         } catch (e: Exception) {
             -1
@@ -129,6 +134,7 @@ class SafFileSystem(private val context: Context, private val treeUri: Uri) {
                 resolver, buildDocumentUri(parentId),
                 DocumentsContract.Document.MIME_TYPE_DIR, name
             ) ?: return null
+            missing.clear()
             DocumentsContract.getDocumentId(uri)
         } catch (e: Exception) {
             null
@@ -140,16 +146,25 @@ class SafFileSystem(private val context: Context, private val treeUri: Uri) {
     private fun buildDocumentUri(documentId: String): Uri =
         DocumentsContract.buildDocumentUriUsingTree(treeUri, documentId)
 
-    private fun resolveDocumentId(relPath: String): String? {
+    // 引擎和资源线程共享缓存。查询异常是暂时失败，不能作为文件不存在缓存。
+    @Synchronized
+    private fun resolveDocumentId(relPath: String): String? = try {
+        resolveCached(relPath)
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun resolveCached(relPath: String): String? {
         if (relPath.isEmpty()) return treeDocumentId
-        if (resolved.containsKey(relPath)) return resolved[relPath]
+        resolved[relPath]?.let { return it }
+        if (relPath in missing) return null
 
         var currentId = treeDocumentId
         for (segment in relPath.split('/')) {
             if (segment.isEmpty()) continue
             val childId = findChildId(currentId, segment)
             if (childId == null) {
-                resolved[relPath] = null
+                missing.add(relPath)
                 return null
             }
             currentId = childId
@@ -179,7 +194,7 @@ class SafFileSystem(private val context: Context, private val treeUri: Uri) {
                 val displayName = cursor.getString(1) ?: continue
                 if (displayName.equals(name, ignoreCase = true)) return id
             }
-        }
+        } ?: throw java.io.IOException("SAF directory query failed")
         return null
     }
 

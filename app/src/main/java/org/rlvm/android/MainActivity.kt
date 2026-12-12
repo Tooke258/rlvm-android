@@ -94,6 +94,11 @@ class MainActivity : Activity() {
         // 一直卡在挂起里。放在 companion 里，谁读到都是同一份真相。
         @Volatile
         private var engineSuspended = false
+
+        // 两个入口共用进程内唯一的 native 引擎。状态只在主线程读写，跨 Activity 重建保留。
+        private var engineRunning = false
+        private var visibleActivity: java.lang.ref.WeakReference<MainActivity>? = null
+        private var temporaryTreeUri: Uri? = null
     }
 
     private lateinit var output: TextView
@@ -140,7 +145,7 @@ class MainActivity : Activity() {
     private var audioBgmPct = 100
     private var audioDuckOn = false
     private var audioDuckPct = 40
-    private var engineRunning = false
+    private var listingContainers = false
     private var longPressRightClick = true
     // 虚拟光标位置（游戏帧坐标）；由方向键推动，-1 表示还没初始化。
     private var cursorX = -1f
@@ -783,6 +788,8 @@ class MainActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
+        visibleActivity = java.lang.ref.WeakReference(this)
+        updateEngineButtonLabel()
         registerReceiver(screenReceiver, IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
@@ -791,6 +798,7 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        if (visibleActivity?.get() === this) visibleActivity = null
         setEngineSuspended(true)
         runCatching { unregisterReceiver(screenReceiver) }
         super.onStop()
@@ -866,21 +874,40 @@ class MainActivity : Activity() {
      * 的 SAF 目录树（一次跨进程查询拿到全部条目），只有候选文件才去问一次大小。
      */
     private fun pickTextContainer() {
+        if (listingContainers) return
         val treeUri = savedTreeUri()
         if (treeUri == null) {
             log("请先点“选择游戏目录”完成授权，才能列出候选容器。")
             return
         }
-        val saf = SafFileSystem(applicationContext, treeUri)
-        val names = saf.listDirectory("")
-            .filter { it.startsWith("F\t") }
-            .map { it.substring(2) }
-            .filter { isCandidateContainer(it) }
-        if (names.isEmpty()) {
+        // 列目录和查询大小都可能跨进程，慢速 provider 不应卡住游戏界面。
+        listingContainers = true
+        thread(name = "rlvm-containers") {
+            val result = runCatching {
+                val saf = SafFileSystem(applicationContext, treeUri)
+                saf.listDirectory("").asSequence()
+                    .filter { it.startsWith("F\t") }
+                    .map { it.substring(2) }
+                    .filter { isCandidateContainer(it) }
+                    .map { it to saf.size(it) }
+                    .sortedByDescending { it.second }
+                    .toList()
+            }
+            runOnUiThread {
+                listingContainers = false
+                if (isFinishing || isDestroyed || visibleActivity?.get() !== this ||
+                    treeUri != savedTreeUri()) return@runOnUiThread
+                result.onSuccess { showContainers(it) }
+                    .onFailure { log("读取文本容器失败：${it.message}") }
+            }
+        }
+    }
+
+    private fun showContainers(entries: List<Pair<String, Long>>) {
+        if (entries.isEmpty()) {
             log("游戏目录里没有找到候选容器（*.TXT / *.BIN / *.DAT / *.EXE / Seen*）。")
             return
         }
-        val entries = names.map { it to saf.size(it) }.sortedByDescending { it.second }
         val labels = entries.map { (name, size) ->
             if (size > 0) "%s   (%.2f MB)".format(name, size / 1048576.0) else name
         }.toTypedArray()
@@ -907,7 +934,14 @@ class MainActivity : Activity() {
             lower.endsWith(".dat") || lower.endsWith(".exe")
     }
 
+    private fun engineBusy(): Boolean {
+        if (!engineRunning) return false
+        android.widget.Toast.makeText(this, "请先停止当前引擎，再切换游戏", android.widget.Toast.LENGTH_SHORT).show()
+        return true
+    }
+
     private fun pickDirectory() {
+        if (engineBusy()) return
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
             addFlags(
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or
@@ -923,7 +957,7 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
 
-        if (requestCode != REQUEST_PICK_TREE) return
+        if (requestCode != REQUEST_PICK_TREE || engineBusy()) return
 
         val uri = data?.data
         if (resultCode != RESULT_OK || uri == null) {
@@ -934,12 +968,20 @@ class MainActivity : Activity() {
         // 持久化授权，应用重启后仍可访问（task.md T3.1 的要求）。
         val takeFlags = (data.flags and
             (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION))
+        if (takeFlags and Intent.FLAG_GRANT_READ_URI_PERMISSION == 0) {
+            log("未获得目录读取权限，已保留原目录。")
+            return
+        }
         try {
             contentResolver.takePersistableUriPermission(uri, takeFlags)
         } catch (e: SecurityException) {
-            log("无法持久化授权（provider 不支持或未授予）：${e.message}")
+            log("无法持久化授权，本进程内临时使用该目录：${e.message}")
+            temporaryTreeUri = uri
+            runSafScenario()
+            return
         }
 
+        temporaryTreeUri = null
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putString(KEY_TREE_URI, uri.toString())
             .apply()
@@ -948,15 +990,14 @@ class MainActivity : Activity() {
         runSafScenario()
     }
 
-    private fun savedTreeUri(): Uri? =
-        getSharedPreferences(PREFS, MODE_PRIVATE)
-            .getString(KEY_TREE_URI, null)
-            ?.let(Uri::parse)
+    private fun savedTreeUri(): Uri? = temporaryTreeUri
+        ?: getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_TREE_URI, null)?.let(Uri::parse)
 
     // -- 三种运行方式 ------------------------------------------------------
 
     /** 通过 SAF 运行：需要先授权目录。 */
     private fun runSafScenario() {
+        if (engineBusy()) return
         val treeUri = savedTreeUri()
         if (treeUri == null) {
             log("请先点“选择游戏目录”完成授权。")
@@ -969,26 +1010,21 @@ class MainActivity : Activity() {
         runCatching { NativeBridge.setMuteEveDisplay(muteEveDisplay) }
         // 音频分组增益也是进程内状态：每次开引擎同步一次。
         applyAudioMix()
-        engineRunning = true
-        updateEngineButtonLabel()
-        background {
+        startEngine {
             val report = runCatching {
                 NativeBridge.setSafBackend(SafFileSystem(applicationContext, treeUri))
                 NativeBridge.runScenarioSaf(MAX_INSTRUCTIONS)
             }.getOrElse { "SAF run failed: ${it.stackTraceToString()}" }
             log(report)
-            runOnUiThread {
-                engineRunning = false
-                updateEngineButtonLabel()
-            }
         }
     }
 
     /** 走应用专属外部目录的普通路径，便于不依赖用户操作的自动化迭代。 */
     private fun runAppDirScenario() {
+        if (engineBusy()) return
         val probeDir = File(getExternalFilesDir(null), "probe")
         log("--- 应用目录运行 (${probeDir.absolutePath}) ---")
-        background {
+        startEngine {
             val report = runCatching {
                 buildString {
                     appendLine(NativeBridge.probeGameDir(probeDir.absolutePath))
@@ -1001,8 +1037,20 @@ class MainActivity : Activity() {
 
     // -- 辅助 --------------------------------------------------------------
 
-    private fun background(block: () -> Unit) {
-        thread(name = "rlvm-task") { block() }
+    private fun startEngine(block: () -> Unit) {
+        if (engineBusy()) return
+        engineRunning = true
+        updateEngineButtonLabel()
+        thread(name = "rlvm-task") {
+            try {
+                block()
+            } finally {
+                runOnUiThread {
+                    engineRunning = false
+                    visibleActivity?.get()?.updateEngineButtonLabel()
+                }
+            }
+        }
     }
 
     /** 展开/收起右侧栏（滑入滑出，不重建任何视图）。 */

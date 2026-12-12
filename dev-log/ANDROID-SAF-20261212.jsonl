@@ -1,0 +1,3 @@
+{"date":"2026-12-12","type":"review","content":"Android 宿主审核。两个运行入口共享引擎状态，运行期间禁止换目录。临时授权不覆盖已持久化的 URI。文本容器枚举移出主线程。SAF 以 rwt 覆盖写入，同步路径缓存，清除新建前的未命中记录，查询异常和空游标允许重试。"}
+{"date":"2026-12-12","type":"verification","content":"基线 compileDebugKotlin 通过。最终 gradlew.bat --offline assembleDebug :app:compileReleaseKotlin 成功，APK 含 arm64-v8a、armeabi-v7a、x86_64 三份 librlvm.so。git diff --check 通过。临时 JVM 模拟 provider 验证父目录和文件负缓存、大小写匹配、rwt 参数、异常及空游标后重试通过。"}
+{"date":"2026-12-12","type":"next","content":"adb 无设备。真机回归需检查短存档覆盖长存档后重读、临时授权后重启、运行中切目录与应用目录启动互斥、Activity 重建、慢目录返回时离开界面。x86_64 编译提示 utilities/string_utilities.h:78 的 char 高位比较异常，未改上游。"}
