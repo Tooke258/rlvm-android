@@ -1,0 +1,2 @@
+{"date":"2026-12-12","type":"fix","content":"分离 Android 工作画布和已提交画面。EndFrameToSurface 移交独立快照，CaptureFrame 只读最后完成的帧。渲染树转储不再调用 EndFrame，不消费视频帧。稳定渲染期复用两张画布，转场存活时另持有快照。"}
+{"date":"2026-12-12","type":"verification","content":"MSVC C++17 tools/_smoke/frame_buffers_test.cpp 通过，覆盖两张离屏快照、未发布诊断绘制、100 次帧交换后的像素与地址。gradlew.bat --offline assembleDebug 成功。无 Android 设备，未验证转场观感和真机内存峰值。"}

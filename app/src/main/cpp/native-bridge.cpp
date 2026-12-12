@@ -812,7 +812,7 @@ void AddMissingWindowDefaults(Gameexe& gameexe, const std::string& gameexe_text)
 }
 
 void CaptureFrame(AndroidGraphicsSystem& graphics) {
-  std::shared_ptr<AndroidSurface> frame = graphics.frame_buffer();
+  const AndroidSurface* frame = graphics.published_frame();
   if (!frame) return;
 
   const Size size = frame->GetSize();
@@ -1464,7 +1464,8 @@ struct ObjBtnSelect : public RLOp_Store_Void {
       if (tree_dumps < 2) {
         ++tree_dumps;
         std::ostringstream tree;
-        g.Refresh(&tree);
+        if (auto* android = dynamic_cast<AndroidGraphicsSystem*>(&g))
+          android->DumpGraphicsTree(tree);
         std::cout << "[lb-ext] graphics tree:" << std::endl << tree.str() << std::endl;
         // 同一刻把脚本侧 intD 整片打出来 —— 给「PC pt00_probe --full」逐项对照用
         // （小游戏的相机/相位差异都在这块数组里）。
@@ -2346,7 +2347,7 @@ void RunEngineOn(System& system,
     // 渲染树导出（面板「导出渲染树」按钮）：只在引擎线程里读 graphics，导出一次。
     if (graphics != nullptr && g_dump_tree_request.exchange(false)) {
       std::ostringstream tree;
-      graphics->Refresh(&tree);
+      graphics->DumpGraphicsTree(tree);
       rlvm_android::AppendAppLogLine("graphics tree dump（按需导出）:\n" + tree.str());
       __android_log_print(ANDROID_LOG_INFO, kLogTag, "graphics tree dumped on request");
     }
@@ -2442,12 +2443,12 @@ void RunEngineOn(System& system,
               " nonblack_pixels=" + std::to_string(blits.nonblack_pixels) + "\n";
   }
 
-  // 图形栈转储：上游的 GraphicsSystem::Refresh(ostream*) 会把每个对象渲染时的
+  // 图形栈转储：上游的 GraphicsSystem::DrawFrame(ostream*) 会把每个对象渲染时的
   // src/dst 矩形、alpha、可见性一并打印出来。这是判断「对象没被画」与
   // 「对象画到了屏幕外/全透明」最直接的手段。
   if (diag.dump_graphics && graphics != nullptr) {
     std::ostringstream tree;
-    graphics->Refresh(&tree);
+    graphics->DumpGraphicsTree(tree);
     report += "graphics tree dump:\n" + tree.str();
   }
 

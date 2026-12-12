@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "android/frame_buffers.h"
 #include "systems/base/colour_filter.h"
 #include "systems/base/graphics_system.h"
 #include "systems/base/surface.h"
@@ -230,8 +231,10 @@ class AndroidGraphicsSystem : public GraphicsSystem {
   // 统计"谁把屏幕标脏"（诊断用，见文件头部 SetDirtyStatsEnabled）。
   void MarkScreenAsDirty(GraphicsUpdateType type) override;
 
-  // 当前帧缓冲（合成目标）。GL 线程通过它取像素。
-  std::shared_ptr<AndroidSurface> frame_buffer() const { return frame_buffer_; }
+  // 合成与抓帧都在引擎线程。捕获端只能读取上一次 EndFrame 提交的像素。
+  std::shared_ptr<AndroidSurface> frame_buffer() const { return frames_.target(); }
+  const AndroidSurface* published_frame() const { return frames_.published(); }
+  void DumpGraphicsTree(std::ostream& tree);
   bool notices_muted() const { return notices_muted_; }
   // 已完成的帧数，用于判断画面是否在更新。
   unsigned int frame_count() const { return frame_count_; }
@@ -242,8 +245,7 @@ class AndroidGraphicsSystem : public GraphicsSystem {
       const std::string& short_filename) override;
 
   std::map<int, std::shared_ptr<AndroidSurface>> display_contexts_;
-  std::shared_ptr<AndroidSurface> last_frame_;
-  std::shared_ptr<AndroidSurface> frame_buffer_;
+  rlvm_android::FrameBuffers<AndroidSurface> frames_;
   bool notices_muted_ = false;
   unsigned int frame_count_ = 0;
 };

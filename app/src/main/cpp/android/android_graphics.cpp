@@ -556,7 +556,7 @@ void TakeBlitPathSummary(uint64_t& fast_calls, uint64_t& slow_calls) {
 }
 
 // 「推屏」在 CPU 合成架构下等价于「合成到帧缓冲」：上游 SDL 后端把这些调用送进
-// GL 管线，我们则落到 AndroidGraphicsSystem::frame_buffer_ 上，
+// GL 管线，我们则落到 AndroidGraphicsSystem::frame_buffer() 上，
 // 最后由 GL 线程把这一张合成好的图传成纹理显示。
 void AndroidSurface::RenderToScreen(const Rect& src, const Rect& dst,
                                     int alpha) const {
@@ -657,23 +657,21 @@ AndroidGraphicsSystem::AndroidGraphicsSystem(System& system, Gameexe& gameexe)
   // 上游约定：DC0 是背景（haikei），DC1 起是各图形层。
   AllocateDC(0, screen_size());
   AllocateDC(1, screen_size());
-  // 合成目标：每帧先把 DC0 与各对象画到这里，再由 GL 线程取走。
-  frame_buffer_ = std::make_shared<AndroidSurface>(screen_size(), this);
 }
 
 void AndroidGraphicsSystem::BeginFrame() {
   // 一帧只读取一次面板开关，避免同一块公告的图层跨状态。
   notices_muted_ = rlvm_android::LbMuteEveDisplayWanted();
   // 每帧从干净缓冲开始（上游 GL 后端同样从清屏开始）。
-  if (frame_buffer_) frame_buffer_->Fill(RGBAColour(0, 0, 0, 255));
+  frames_.Begin(screen_size(), this);
+  frames_.target()->Fill(RGBAColour(0, 0, 0, 255));
 }
 
 void AndroidGraphicsSystem::EndFrame() {
   // 影片（v0.2.3 / M3b）：解码在后台线程，这里把「当前该显示的帧」贴到帧缓冲
   // 最上层。没有影片在放时这个调用几乎不花钱（一次队列空判断）。
-  if (frame_buffer_) {
-    rlvm_android::MovPlayer::Instance().CompositeInto(*frame_buffer_);
-  }
+  rlvm_android::MovPlayer::Instance().CompositeInto(*frames_.target());
+  frames_.Publish();
   ++frame_count_;
 }
 
@@ -685,7 +683,14 @@ void AndroidGraphicsSystem::MarkScreenAsDirty(GraphicsUpdateType type) {
 }
 
 std::shared_ptr<Surface> AndroidGraphicsSystem::EndFrameToSurface() {
-  return frame_buffer_;
+  // 转场同时持有 before/after。移交当前画布，下一次 BeginFrame 再分配。
+  return frames_.TakeSnapshot();
+}
+
+void AndroidGraphicsSystem::DumpGraphicsTree(std::ostream& tree) {
+  // 只在工作画布绘制，避免调试按钮把半成品提交给 GL 或消耗影片帧。
+  BeginFrame();
+  DrawFrame(&tree);
 }
 
 void AndroidGraphicsSystem::AllocateDC(int dc, Size size) {
