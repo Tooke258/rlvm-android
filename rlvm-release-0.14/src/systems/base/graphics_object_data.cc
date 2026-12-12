@@ -204,6 +204,8 @@ void GraphicsObjectData::EndAnimation() {
 
 void GraphicsObjectData::PrintGraphicsObjectToTree(const GraphicsObject& go,
                                                    std::ostream* tree) {
+  if (go.vert())
+    *tree << "(vert=" << go.vert() << ") ";
   if (go.mono())
     *tree << "(mono) ";
   if (go.invert())

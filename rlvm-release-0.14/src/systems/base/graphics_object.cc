@@ -201,7 +201,9 @@ void GraphicsObject::SetXAdjustment(int idx, int x) {
 }
 
 int GraphicsObject::GetYAdjustmentSum() const {
-  return std::accumulate(impl_->adjust_y_, impl_->adjust_y_ + 8, 0);
+  // AdjustVert is a separate signed screen-space offset. LBEX places
+  // the ball and shadow at a shared ground position, then offsets each.
+  return std::accumulate(impl_->adjust_y_, impl_->adjust_y_ + 8, vert());
 }
 
 void GraphicsObject::SetYAdjustment(int idx, int y) {

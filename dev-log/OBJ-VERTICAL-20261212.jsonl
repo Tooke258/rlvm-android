@@ -1,0 +1,1 @@
+{"date":"2026-12-12","content":"脚本以地面坐标加 intD[1903] 和 intD[1904] 分别求球及影子的位置。绘制、父层裁剪与点击共用 GetYAdjustmentSum。离线提取实际 DstRect 和 GetYAdjustmentSum 配合模拟对象及真实 Rect 测试 0、-53/0、-43/-32、父层和普通调整叠加。assembleDebug 及 Mem201、分层、GAN、镜像测试通过。","type":"verification"}
