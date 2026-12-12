@@ -610,6 +610,14 @@ struct objEveDisplay_2 : public RLOp_Void_9<IntConstant_T,
                   int move_len_x,
                   int move_len_y) {
     GraphicsObject& object = GetGraphicsObject(machine, this, obj);
+    // Repeated immediate fade-outs (LBEX TIME) must not resurrect a
+    // hidden object. Keep delayed transitions, moves and active events.
+    if (!display && !delay && duration_time > 0 && tr_mod && !move_mod &&
+        !disp_event_mod && !object.visible() &&
+        !object.IsMutatorRunningMatching(-1, "objEveDisplay")) {
+      object.SetAlpha(0);
+      return;
+    }
     unsigned int creation_time = machine.system().event().GetTicks();
     object.AddObjectMutator(std::unique_ptr<ObjectMutator>(
         new DisplayMutator(machine,
