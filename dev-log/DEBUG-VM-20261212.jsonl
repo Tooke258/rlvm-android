@@ -1,0 +1,1 @@
+{"content":"仅 Android Debug 对六个字节码执行、表达式与内存访问单元使用 -O2。保留符号断言，不开启 fast-math。assembleDebug 通过。","type":"verification","date":"2026-12-12"}

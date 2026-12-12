@@ -485,6 +485,19 @@ target_compile_options(rlvm PRIVATE
 # `blit: calls=174 pixels=54240000 time=1086.0ms` —— 光合成就吃满整秒，
 # 而同一份代码在 -O2 下是数倍到十倍级差距（与 emu.c 同一条经验）。
 # 只给这几个热文件开 -O2，其余保持 -O0 的可调试性。
+# Debug retains symbols and assertions. Optimize script dispatch and
+# expression evaluation without enabling fast-math or changing Release.
+if (ANDROID AND CMAKE_BUILD_TYPE STREQUAL "Debug")
+  set_source_files_properties(
+      "${RLVM_SOURCE_DIR}/src/libreallive/bytecode.cc"
+      "${RLVM_SOURCE_DIR}/src/libreallive/expression.cc"
+      "${RLVM_SOURCE_DIR}/src/machine/memory_intmem.cc"
+      "${RLVM_SOURCE_DIR}/src/machine/rlmachine.cc"
+      "${RLVM_SOURCE_DIR}/src/machine/rlmodule.cc"
+      "${RLVM_SOURCE_DIR}/src/machine/rloperation.cc"
+      PROPERTIES COMPILE_OPTIONS "-O2")
+endif()
+
 if (NOT MSVC)
   set_source_files_properties(
       "${CMAKE_CURRENT_SOURCE_DIR}/pt00_emu_bridge.cpp"          # intD 同步与差异比较
