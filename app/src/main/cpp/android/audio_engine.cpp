@@ -1,4 +1,5 @@
 #include "android/audio_engine.h"
+#include "android/game_clock.h"
 
 #include <aaudio/AAudio.h>
 #include <android/log.h>
@@ -28,11 +29,6 @@ constexpr size_t kRingFrames = kAudioSampleRate;
 constexpr size_t kChunkFrames = 4096;
 // 回调里用的栈上混音暂存（禁止在回调中分配内存）。
 constexpr int32_t kMixBlockFrames = 1024;
-
-long long NowMillis() {
-  using namespace std::chrono;
-  return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
-}
 
 inline int16_t ClampToInt16(int32_t value) {
   if (value > 32767) return 32767;
@@ -796,7 +792,7 @@ void AudioEngine::FadeVolume(int channel_index,
     return;
   }
 
-  const long long now = NowMillis();
+  const long long now = game_clock.Millis();
   channel.fade_from.store(channel.volume.load());
   channel.fade_start_ms.store(now);
   channel.volume.store(target);
@@ -807,7 +803,7 @@ void AudioEngine::FadeOutAndStop(int channel_index, int duration_ms) {
   if (channel_index < 0 || channel_index >= static_cast<int>(channels_.size()))
     return;
   Channel& channel = *channels_[channel_index];
-  const long long now = NowMillis();
+  const long long now = game_clock.Millis();
 
   if (duration_ms <= 0) {
     channel.volume.store(0);
@@ -949,7 +945,7 @@ void AudioEngine::MixInto(int16_t* out,
   // （正常路径下回调已经先把 out 清零，这里直接返回即可。）
   if (suspended_.load(std::memory_order_relaxed)) return;
 
-  const long long now = NowMillis();
+  const long long now = game_clock.Millis();
   // 分组增益 + 人声鸭子（见 SetAudioMix）：每次回调先算一次，供本轮所有通道使用。
   // 鸭子用整数小步长逼近目标，~4 个回调（约 40ms）走完，避免开关瞬间的"抽气"声。
   const int mix_voice = mix_voice_pct_.load(std::memory_order_relaxed);

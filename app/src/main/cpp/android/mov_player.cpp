@@ -1,4 +1,5 @@
 #include "android/mov_player.h"
+#include "android/game_clock.h"
 #include "android/movie_timing.h"
 #include "android/opening_input.h"
 
@@ -31,12 +32,6 @@ constexpr int kMaxQueued = 3;        // 解码线程最多领先显示这么多�
 constexpr int kReadChunk = 1 << 16;  // 每次从 fd 读这么多
 constexpr size_t kMaxAuBytes = 1 << 20;  // 熔断：单个访问单元的字节上限
 constexpr int kFeedFailMax = 200;        // 熔断：连续喂不进输入缓冲的次数
-
-long long SteadyMs() {
-  using namespace std::chrono;
-  return duration_cast<milliseconds>(steady_clock::now().time_since_epoch())
-      .count();
-}
 
 /**
  * I420 → RGBA8888（字节序 R,G,B,A，和引擎 Surface 的 0xAABBGGRR 一致）。
@@ -298,11 +293,11 @@ void MovPlayer::CompositeInto(Surface& dst) {
     std::lock_guard<std::mutex> lock(impl_->m);
     if (impl_->queue.empty() && !impl_->has_current) return;
     if (impl_->clock_start_ms == 0 && !impl_->queue.empty()) {
-      impl_->clock_start_ms = SteadyMs();  // 影片时钟从「第一帧可用」起算
+      impl_->clock_start_ms = game_clock.Millis();  // 影片时钟从「第一帧可用」起算
     }
     if (impl_->clock_start_ms == 0) return;
     const long long now = impl_->clock.Now(
-        SteadyMs() - impl_->clock_start_ms,
+        game_clock.Millis() - impl_->clock_start_ms,
         AudioEngine::Instance().MovieFramesMixed(), kAudioSampleRate);
     // 放完后的收尾：影片已经结束、队列也空了、最后一帧也展示过了 → 收起画面，
     // 让屏幕回到游戏。不收的话最后一帧会一直贴在帧缓冲上（看起来像"卡住"）。
@@ -414,7 +409,7 @@ void MovPlayer::Impl::PushLoop(FrameRing* dst, const int16_t* pcm,
   while (off < frames && !stop.load()) {
     const size_t put = dst->Write(pcm + off * kAudioChannels, frames - off);
     off += put;
-    if (put == 0 && ++guard > 2000) break;  // 熔断：约 20 秒还没消费完
+    if (put == 0 && !game_clock.suspended() && ++guard > 2000) break;  // 熔断：约 20 秒还没消费完
     if (put == 0) {
       std::unique_lock<std::mutex> lock(m);
       cv.wait_for(lock, std::chrono::milliseconds(10), [&]() {
@@ -440,7 +435,7 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
   std::vector<uint8_t> au_audio_hint;  // 头几 KB 音频 ES：用来解 MP2 帧头
   size_t au_scan = 0;
   bool saw_first_picture = false;
-  const long long t0 = SteadyMs();
+  const long long t0 = game_clock.Millis();
 
   auto ensure = [&](size_t need) -> bool {
     while (buf.size() - pos < need) {
@@ -690,7 +685,7 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
   auto flush_video = [&](bool force) {
     const uint64_t audio_us = pcm_rate ? pcm_frames * 1000000ULL / pcm_rate : 0;
     while (!stop && !pending.empty()) {
-      if (max_ms > 0 && SteadyMs() - t0 >= max_ms) {
+      if (max_ms > 0 && game_clock.Millis() - t0 >= max_ms) {
         stop = true;
         return;
       }
@@ -709,7 +704,7 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
 
   // ---- 主循环：PS 解复用 -----------------------
   while (!stop) {
-    if (max_ms > 0 && SteadyMs() - t0 > max_ms) {
+    if (max_ms > 0 && game_clock.Millis() - t0 > max_ms) {
       __android_log_print(ANDROID_LOG_INFO, kTag, "mov: 到达 max_ms，停止");
       stop = true;
       break;

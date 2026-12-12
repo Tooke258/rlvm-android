@@ -47,6 +47,7 @@
 #include "android/jni_saf_backend.h"
 #include "android/log_redirect.h"
 #include "android/logic_clock.h"
+#include "android/game_clock.h"
 #include "android/mov_probe.h"
 #include "android/mov_player.h"
 #include "android/app_log.h"
@@ -2346,14 +2347,15 @@ void RunEngineOn(System& system,
     }
     // 只暂停字节码。输入、合成、音频和定期落盘照常执行。
     if (!input.OpeningActive()) {
-      const unsigned int slice_start = system.event().GetTicks();
-      unsigned int now = slice_start;
+      // 挂起会冻结游戏时间。单批指令的执行预算仍用真实经过的时间。
+      const auto slice_end = std::chrono::steady_clock::now() +
+                             std::chrono::milliseconds(10);
       do {
         machine.ExecuteNextInstruction();
         ++executed;
-        now = system.event().GetTicks();
       } while (!machine.CurrentLongOperation() && !system.force_wait() &&
-               (now - slice_start < 10));
+               !g_engine_suspended.load() &&
+               std::chrono::steady_clock::now() < slice_end);
       // mov 指令在起播时设置 force_wait，时间片在下一条剧情指令前结束。
       if (!playing && movie.playing() &&
           movie.IsLbOpening(gameexe("DISKMARK").ToString(""), machine.SceneNumber())) {
@@ -2767,7 +2769,9 @@ void SetAudioMix(JNIEnv* /*env*/, jobject /*thiz*/, jint voice_pct, jint bgm_pct
 
 void SetEngineSuspended(JNIEnv* /*env*/, jobject /*thiz*/, jboolean suspended) {
   const bool value = suspended != JNI_FALSE;
-  g_engine_suspended.store(value);
+  if (value) g_engine_suspended.store(true);
+  rlvm_android::game_clock.SetSuspended(value);
+  if (!value) g_engine_suspended.store(false);
   rlvm_android::AudioEngine::Instance().SetSuspended(value);
   __android_log_print(ANDROID_LOG_INFO, kLogTag, "engine suspended=%s",
                       value ? "yes" : "no");

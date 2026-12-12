@@ -1,4 +1,5 @@
 #include "android/android_system.h"
+#include "android/game_clock.h"
 
 #include <android/log.h>
 
@@ -43,21 +44,6 @@ std::atomic<bool> g_dirty_gate{false};
 // 合帧时机（见 android_system.h 的说明）：0 = 现行为（脚本之后合成），
 // 1 = 上游次序（脚本之前合成，永不合成"重置后未重建"的中间态）。
 std::atomic<bool> g_refresh_before_run{false};
-
-// 引擎只要求时间单调递增，与真实时钟起点无关。
-// 计时**基点**不是小事：上游 RLVM 的帧计数器把 tick 存进 float
-// （frame_counter.h 的 `float time_at_last_check_`），float 只有 24 位尾数。
-// SDL 的 SDL_GetTicks() 返回"自 SDL_Init 以来的毫秒数"（量级 10^4~10^6），
-// float 在该量级的分辨率是微秒级，够用；而 steady_clock 的**绝对**毫秒是 10^9
-// 量级，float 在那里的分辨率退化成 **128ms**，于是 ms_elapsed 只能取 0 或 128，
-// 帧计数器每 128ms 才推进一次（10000 级/1000ms 的淡变只剩 8 级台阶、每级 32/255）。
-// 这里对齐 SDL 语义：返回相对进程起点的小数值，而不是绝对时钟。
-unsigned int NowMillis() {
-  using namespace std::chrono;
-  static const steady_clock::time_point origin = steady_clock::now();
-  return static_cast<unsigned int>(
-      duration_cast<milliseconds>(steady_clock::now() - origin).count());
-}
 
 /** 取 UTF-8 串的第一个码点。 */
 bool FirstCodepoint(const std::string& text, uint32_t& codepoint) {
@@ -244,7 +230,10 @@ void AndroidEventSystem::ExecuteEventSystem(RLMachine& machine) {
   }
 }
 
-unsigned int AndroidEventSystem::GetTicks() const { return NowMillis(); }
+// 上游帧计数器用 float 存毫秒，使用相对时间以免绝对时间损失精度。
+unsigned int AndroidEventSystem::GetTicks() const {
+  return static_cast<unsigned int>(rlvm_android::game_clock.Millis());
+}
 
 void AndroidEventSystem::Wait(unsigned int milliseconds) const {
   std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
@@ -290,7 +279,7 @@ unsigned int AndroidEventSystem::TimeOfLastMouseMove() {
 
 void AndroidEventSystem::InjectMouseMovement(RLMachine& machine, const Point& loc) {
   mouse_pos_ = loc;
-  last_mouse_move_ticks_ = NowMillis();
+  last_mouse_move_ticks_ = GetTicks();
   BroadcastEvent(machine,
                  std::bind(&EventListener::MouseMotion, std::placeholders::_1, loc));
 }
