@@ -1,0 +1,1 @@
+{"content":"OP00 全片 390 个序列头均为 30 fps。修正首帧分割、循环尾帧和显示顺序。MSVC movie_timing_test 通过，6435 帧对应 214500 ms。离线 assembleDebug 成功，未接真机。","type":"verification","date":"2026-12-12"}

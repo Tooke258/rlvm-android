@@ -1,4 +1,5 @@
 #include "android/mov_player.h"
+#include "android/movie_timing.h"
 
 #include <android/log.h>
 #include <media/NdkMediaCodec.h>
@@ -309,11 +310,11 @@ void MovPlayer::CompositeInto(Surface& dst) {
       return;
     }
     // 取「最后一帧 pts <= 当前时刻」；更早的丢掉（渲染跟不上时自动跳帧）。
+    bool selected = false;
     while (!impl_->queue.empty()) {
-      const bool last_one =
-          impl_->finished.load() && impl_->queue.size() == 1;
-      if (impl_->queue.front().pts_ms <= now || last_one) {
-        if (impl_->has_current) ++impl_->dropped;
+      if (impl_->queue.front().pts_ms <= now) {
+        if (selected) ++impl_->dropped;
+        selected = true;
         impl_->current = std::move(impl_->queue.front());
         impl_->queue.pop_front();
         impl_->has_current = true;
@@ -424,6 +425,7 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
   int sw = 0, sh = 0, stride = 0, slice_h = 0, color_fmt = 0;
   bool codec_started = false;
   bool eos_sent = false, eos_seen = false;
+  auto rate_video = MovieFrameRate::FromHeader(0);
   long long au_index = 0;
   std::vector<uint8_t> buf;  // PS 读缓冲
   size_t pos = 0;
@@ -447,10 +449,10 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
     return true;
   };
 
-  auto drain = [&]() {
+  auto drain = [&](int timeout_us = 0) {
     for (int guard = 0; guard < 64 && !stop; ++guard) {
       AMediaCodecBufferInfo info;
-      const ssize_t ob = AMediaCodec_dequeueOutputBuffer(codec, &info, 0);
+      const ssize_t ob = AMediaCodec_dequeueOutputBuffer(codec, &info, timeout_us);
       if (ob == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
         AMediaFormat* of = AMediaCodec_getOutputFormat(codec);
         if (of != nullptr) {
@@ -468,14 +470,15 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
 
       size_t cap = 0;
       uint8_t* obuf = AMediaCodec_getOutputBuffer(codec, (size_t)ob, &cap);
-      if (obuf != nullptr && color_fmt == 19 && sw > 0 && sh > 0) {
+      if (info.size > 0 && obuf != nullptr && color_fmt == 19 && sw > 0 && sh > 0) {
         const int ew = stride > 0 ? stride : sw;
         const int eh = slice_h > 0 ? slice_h : sh;
         if (cap >= static_cast<size_t>(ew) * eh * 3 / 2) {
           Frame f;
           f.w = w;
           f.h = h;
-          f.pts_ms = info.presentationTimeUs / 1000;
+          // 恒定帧率影片按解码器的显示顺序计时，避免 B 帧沿用输入顺序。
+          f.pts_ms = rate_video.TimeUs(decoded.load()) / 1000;
           I420ToRgbaScaled(obuf, obuf + static_cast<size_t>(ew) * eh,
                            obuf + static_cast<size_t>(ew) * eh +
                                static_cast<size_t>(ew / 2) * (eh / 2),
@@ -490,6 +493,7 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
       AMediaCodec_releaseOutputBuffer(codec, (size_t)ob, false);
       if ((info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) != 0) {
         eos_seen = true;
+        break;
       }
       // 队列满：等引擎线程取帧（节流；这也是最简的音画同步）
       while (!stop && QueueDepth() >= kMaxQueued) {
@@ -524,6 +528,7 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
     }
     const uint8_t* p = es_prefix + b3;
     if (end - b3 >= 8) {
+      rate_video = MovieFrameRate::FromHeader(p[7]);
       sw = (p[4] << 4) | (p[5] >> 4);
       sh = ((p[5] & 0x0F) << 8) | p[6];
     }
@@ -567,7 +572,7 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
       const size_t put = std::min(cap, n - off);
       std::memcpy(in, data + off, put);
       AMediaCodec_queueInputBuffer(codec, (size_t)ib, 0, put,
-                                   static_cast<uint64_t>(au_index) * 33366ull, 0);
+                                   rate_video.TimeUs(au_index), 0);
       off += put;
       drain();
     }
@@ -681,6 +686,10 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
         loop = false;
         break;
       }
+      if (codec_started && !au.empty() && !feed(au.data(), au.size())) {
+        stop = true;
+        break;
+      }
       buf.clear();
       pos = 0;
       au.clear();
@@ -760,7 +769,7 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
               continue;
             }
             if (!saw_first_picture) {
-              // 第一刀切在第二帧的开头：此刻 [0,i) = 序列头 + GOP + 第一帧
+              // 序列头和 GOP 随首帧一起送入，不单独占用一帧。
               saw_first_picture = true;
               if (!ensure_codec(au.data(), i)) {
                 __android_log_print(ANDROID_LOG_WARN, kTag,
@@ -768,6 +777,8 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
                 stop = true;
                 break;
               }
+              au_scan = i + 4;
+              continue;
             }
             if (!codec_started || !feed(au.data(), i)) {
               stop = true;
@@ -800,23 +811,13 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
     const ssize_t ib = AMediaCodec_dequeueInputBuffer(codec, 20000);
     if (ib >= 0) {
       AMediaCodec_queueInputBuffer(codec, (size_t)ib, 0, 0,
-                                   static_cast<uint64_t>(au_index) * 33366ull,
+                                   rate_video.TimeUs(au_index),
                                    AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
       eos_sent = true;
     }
   }
-  for (int i = 0; i < 400 && codec_started && !eos_seen && !stop.load(); ++i) {
-    AMediaCodecBufferInfo info;
-    const ssize_t ob = AMediaCodec_dequeueOutputBuffer(codec, &info, 5);
-    if (ob >= 0) {
-      // 复用 drain 逻辑代价高，这里只为把 eos 标志读出来并释放缓冲
-      AMediaCodec_releaseOutputBuffer(codec, (size_t)ob, false);
-      if ((info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) != 0) {
-        eos_seen = true;
-      }
-    } else if (ob == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
-      continue;
-    }
+  for (int i = 0; i < 100 && eos_sent && !eos_seen && !stop; ++i) {
+    drain(5000);
   }
 
   if (codec != nullptr) {
@@ -847,6 +848,7 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
   }
   if (audio_source_raw != nullptr) audio_source_raw->MarkEnded();
   ::close(fd);
+  std::lock_guard<std::mutex> lock(m);
   finished = true;
   alive = false;
   __android_log_print(ANDROID_LOG_INFO, kTag,
