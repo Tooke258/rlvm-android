@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -35,6 +36,17 @@ void pt00_emu_set_jcc_flip(unsigned eip);
 namespace {
 
 constexpr int kIntDCount = 2000;
+
+struct Rec { int f, a1, a2, a3, a4; };
+struct SessionTrace {
+  uint64_t functions[4096]{};
+  uint64_t call_count = 0, last_tick = 0, calls = 0;
+  int logged_other = 0, frames_logged = 0, tree_dumps = 0;
+  int tick_logged = 0, reported = 0;
+  std::chrono::steady_clock::duration sync_time{}, guest_time{};
+  Rec ring[16]{};
+};
+SessionTrace trace;
 
 bool g_tried = false;
 bool g_ready = false;
@@ -97,6 +109,9 @@ bool Available() { return g_ready; }
 void Reset() {
   g_tried = false;
   g_ready = false;
+  g_pace_updates = g_completed_update = false;
+  g_pin_n = g_bias_n = 0;
+  trace = SessionTrace{};
 }
 
 void SetTraceCtx(bool on) { pt00_emu_set_trace_ctx(on ? 1 : 0, 800); }
@@ -246,8 +261,6 @@ bool CallDLL(RLMachine& machine, int func, int a1, int a2, int a3, int a4) {
       std::cerr << "[pt00] pt00_intg_hack=0: leave intG[1900]/[1901] to the script"
                 << std::endl;
     }
-    std::cerr << "[pt00] 试验：把 intG[1900]/[1901] 置 1（原引擎的小游戏胶水）"
-              << std::endl;
     std::cerr << "[pt00] 兼容层就绪：执行器直接跑原版 PT00.dll（" << bytes.size()
               << " 字节）" << std::endl;
   }
@@ -258,43 +271,37 @@ bool CallDLL(RLMachine& machine, int func, int a1, int a2, int a3, int a4) {
   // 结果整段日志全是 72/70，看不出「相机 func=12 到底有没有被调」。改成：
   //   1) 只记 func 不在 {70,71,72} 的调用（上限放宽到 400 条）；
   //   2) 顺带记一份 func 直方图，随帧快照/图形栈转储一起打出来。
-  static int g_func_counts[4096] = {0};
-  if (func >= 0 && func < 4096) ++g_func_counts[func];
-  static int logged_other = 0;
-  if (g_verbose && func != 70 && func != 71 && func != 72 && logged_other < 400) {
-    ++logged_other;
+  if (func >= 0 && func < 4096) ++trace.functions[func];
+  if (g_verbose && func != 70 && func != 71 && func != 72 && trace.logged_other < 400) {
+    ++trace.logged_other;
     std::cerr << "[pt00] CallDLL func=" << func << " a=(" << a1 << "," << a2
               << "," << a3 << "," << a4 << ")" << std::endl;
   }
   // Report costs over the same interval as the histogram. A script update
-  // can issue far more than 35 calls, so track actual func 31 calls too.
+  // can issue far more than 35 trace.calls, so track actual func 31 trace.calls too.
   using Clock = std::chrono::steady_clock;
-  static Clock::duration sync_time{}, guest_time{};
-  static int last_tick = 0, calls = 0;
   auto DumpFuncHistogram = [&]() {
     std::ostringstream os;
-    os << "[pt00] cost calls=" << calls
-       << " ticks31=" << g_func_counts[31] - last_tick
-       << " guest_us=" << std::chrono::duration_cast<std::chrono::microseconds>(guest_time).count()
-       << " sync_us=" << std::chrono::duration_cast<std::chrono::microseconds>(sync_time).count()
+    os << "[pt00] cost calls=" << trace.calls
+       << " ticks31=" << trace.functions[31] - trace.last_tick
+       << " guest_us=" << std::chrono::duration_cast<std::chrono::microseconds>(trace.guest_time).count()
+       << " sync_us=" << std::chrono::duration_cast<std::chrono::microseconds>(trace.sync_time).count()
        << "\n[pt00] func histogram:";
-    sync_time = guest_time = Clock::duration::zero();
-    last_tick = g_func_counts[31];
-    calls = 0;
+    trace.sync_time = trace.guest_time = Clock::duration::zero();
+    trace.last_tick = trace.functions[31];
+    trace.calls = 0;
     for (int i = 0; i < 4096; ++i)
-      if (g_func_counts[i] > 0) os << " " << i << "x" << g_func_counts[i];
+      if (trace.functions[i] > 0) os << " " << i << "x" << trace.functions[i];
     std::cerr << os.str() << std::endl;
   };
 
   // 每 ~35 次调用（= 脚本一帧）打一次关键 intD 快照：用来判断 DLL 的状态机
   // 到底有没有推进（卡在小游戏时最需要看这个）。前 3 帧全打，之后每 60 帧一次。
-  static int call_count = 0;
-  static int frames_logged = 0;
-  if (++call_count % 35 == 0) {
-    if (frames_logged < 3 || (call_count / 35) % 60 == 0) {
-      ++frames_logged;
+  if (++trace.call_count % 35 == 0) {
+    if (trace.frames_logged < 3 || (trace.call_count / 35) % 60 == 0) {
+      ++trace.frames_logged;
       std::ostringstream os;
-      os << "[pt00] frame " << (call_count / 35) << " intD[30]=" << GetD(machine, 30)
+      os << "[pt00] frame " << (trace.call_count / 35) << " intD[30]=" << GetD(machine, 30)
          << " [46]=" << GetD(machine, 46) << " [210]=" << GetD(machine, 210)
          << " [320]=" << GetD(machine, 320) << " [350]=" << GetD(machine, 350)
          << " | ball1800..1804=";
@@ -437,11 +444,10 @@ bool CallDLL(RLMachine& machine, int func, int a1, int a2, int a3, int a4) {
   // intD 是 DLL 与脚本唯一的交换区：进来先把引擎的值灌给执行器，
   // 小游戏期间定期把图形栈转储出来（卡住时引擎不会走到退出路径里的 dump_graphics）：
   // 每 30 帧一次、最多 5 次，用来确认球/人物这些对象的 src/dst 矩形是不是 0×0。
-  if (call_count % 35 == 0) {
-    static int tree_dumps = 0;
-    const int frame_no = call_count / 35;
-    if (tree_dumps < 5 && frame_no % 30 == 0) {
-      ++tree_dumps;
+  if (trace.call_count % 35 == 0) {
+    const uint64_t frame_no = trace.call_count / 35;
+    if (trace.tree_dumps < 5 && frame_no % 30 == 0) {
+      ++trace.tree_dumps;
       std::ostringstream tree;
       machine.system().graphics().Refresh(&tree);
       std::cerr << "[pt00] graphics tree @frame " << frame_no << ":" << std::endl
@@ -449,7 +455,7 @@ bool CallDLL(RLMachine& machine, int func, int a1, int a2, int a3, int a4) {
     }
   }
   // func 直方图：默认只在需要时打（见 g_verbose）。
-  if (g_verbose && call_count % 2000 == 0) DumpFuncHistogram();
+  if (g_verbose && trace.call_count % 2000 == 0) DumpFuncHistogram();
   // 跑完再把改动写回引擎（只写真正变了的槽，省点 SetIntValue 的开销）。
   const auto sync_start = Clock::now();
   // Full-width intD reads map directly to LocalMemory. Never write the
@@ -484,27 +490,23 @@ bool CallDLL(RLMachine& machine, int func, int a1, int a2, int a3, int a4) {
   // 71×22 之后就是 31 —— 判定帧首用 `72(0)`（每帧第一个 AI 调用）标记。
   if (g_tick31 && func == 72 && a1 == 0) {
     pt00_emu_call(31, 0, 0, 0, 0);
-    static int tick_logged = 0;
-    if (tick_logged++ < 5) {
+    if (trace.tick_logged < 5) {
+      ++trace.tick_logged;
       std::cerr << "[pt00] 试验：帧首替脚本补调 CallDLL(0,31)" << std::endl;
     }
   }
   // 「DLL 内部死循环」取证：**调用前**记环（这样最后一条就是卡住的那一次调用）。
-  struct Rec { int f, a1, a2, a3, a4; };
-  static Rec ring[16];
-  static int ring_n = 0;
-  ring[ring_n++ % 16] = Rec{func, a1, a2, a3, a4};
+  trace.ring[(trace.call_count - 1) % 16] = Rec{func, a1, a2, a3, a4};
   pt00_emu_call(func, a1, a2, a3, a4);
   {
-    static int reported = 0;
-    if (pt00_emu_last_hit_step_limit() && reported < 3) {
-      ++reported;
-      std::cerr << "[pt00] 步数上限：最近 " << (ring_n < 16 ? ring_n : 16)
+    if (pt00_emu_last_hit_step_limit() && trace.reported < 3) {
+      ++trace.reported;
+      std::cerr << "[pt00] 步数上限：最近 " << (trace.call_count < 16 ? trace.call_count : 16)
                 << " 次 CallDLL（旧->新），heap_used=" << pt00_emu_heap_used()
                 << "B：";
-      int total = ring_n < 16 ? ring_n : 16;
+      int total = static_cast<int>(std::min<uint64_t>(trace.call_count, 16));
       for (int i = 0; i < total; ++i) {
-        const Rec& r = ring[(ring_n - total + i) % 16];
+        const Rec& r = trace.ring[(trace.call_count - total + i) % 16];
         std::cerr << " f=" << r.f << "(" << r.a1 << "," << r.a2 << "," << r.a3
                   << "," << r.a4 << ")";
       }
@@ -538,14 +540,14 @@ bool CallDLL(RLMachine& machine, int func, int a1, int a2, int a3, int a4) {
       SetD(machine, i, g_intd[i]);
   }
   // Yield only after the script's main simulation step has written back.
-  // Camera transforms and per-player calls are part of the same step.
+  // Camera transforms and per-player trace.calls are part of the same step.
   if (g_pace_updates && func == 31) {
     g_completed_update = true;
     machine.system().set_force_wait(true);
   }
-  ++calls;
-  guest_time += guest_end - guest_start;
-  sync_time += (guest_start - sync_start) + (Clock::now() - guest_end);
+  ++trace.calls;
+  trace.guest_time += guest_end - guest_start;
+  trace.sync_time += (guest_start - sync_start) + (Clock::now() - guest_end);
   return true;
 }
 

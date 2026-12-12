@@ -1,0 +1,1 @@
+{"date":"2026-12-12","content":"RunEngineOn 启动时重置 PT00 载入标志、上一轮计时和诊断参数。即使新配置缺省也清除旧 pin、bias、peek 和追踪选项。保留同次引擎运行中跨脚本调用的状态。assembleDebug 通过，尚未真机换目录验证。","type":"verification"}

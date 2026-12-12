@@ -104,15 +104,6 @@ unsigned int g_frame_serial = 0;
 int g_frame_log_every = 0;
 // 合成成本日志（diag 键 blit_cost=1 打开）。见 RunEngineOn 里 progress 行旁边的说明。
 bool g_blit_cost_log = false;
-// 定点 x87 追踪的地址区间（十六进制，diag pt00_fp_lo / pt00_fp_hi）。
-// 例：盯 func 50 的角度解算 → pt00_fp_lo=10003BB0 pt00_fp_hi=10004380
-unsigned g_pt00_fp_lo = 0, g_pt00_fp_hi = 0;
-// 全指令追踪的地址区间（diag pt00_insn_lo / pt00_insn_hi，十六进制）。
-unsigned g_pt00_insn_lo = 0, g_pt00_insn_hi = 0;
-// 定点翻转条件跳转（diag pt00_jcc_flip=10003FFE，十六进制；0 = 关）。
-// 用途见 emu.c：把击球方向那个 jz 的条件取反，先让手感正常。
-unsigned g_pt00_jcc_flip = 0;
-
 // ---------------------------------------------------------------------------
 // 设备侧诊断开关
 //
@@ -318,6 +309,14 @@ struct DiagOptions {
   // 地址就打印寄存器 + [edi-0x10] 结构体窗口。死循环里的寄存器被 add 推歪之后
   // 看不出入口现场，这是唯一能拿回「循环入口 begin/end」的手段。
   unsigned pt00_watch = 0;
+  // 定点 x87 追踪的地址区间（十六进制，diag pt00_fp_lo / pt00_fp_hi）。
+  // 例：盯 func 50 的角度解算 → pt00_fp_lo=10003BB0 pt00_fp_hi=10004380
+  unsigned pt00_fp_lo = 0, pt00_fp_hi = 0;
+  // 全指令追踪的地址区间（diag pt00_insn_lo / pt00_insn_hi，十六进制）。
+  unsigned pt00_insn_lo = 0, pt00_insn_hi = 0;
+  // 定点翻转条件跳转（diag pt00_jcc_flip=10003FFE，十六进制；0 = 关）。
+  // 用途见 emu.c：把击球方向那个 jz 的条件取反，先让手感正常。
+  unsigned pt00_jcc_flip = 0;
   // pt00_peek=<hex>,<hex>,…：盯这些 guest 地址的 dword（值变化时执行器打一行）。
   // 用途：两侧对照 DLL 全局量，例如目标点/本垒 0x10023D20/0x10023D28
   //（文件里是 0/0，运行期应为 0/2100）。
@@ -702,15 +701,15 @@ DiagOptions LoadDiagOptions() {
     } else if (key == "logic_hz") {
       if (number >= 0) options.logic_hz = number;
     } else if (key == "pt00_fp_lo") {
-      g_pt00_fp_lo = (unsigned)strtoul(value.c_str(), nullptr, 16);
+      options.pt00_fp_lo = (unsigned)strtoul(value.c_str(), nullptr, 16);
     } else if (key == "pt00_fp_hi") {
-      g_pt00_fp_hi = (unsigned)strtoul(value.c_str(), nullptr, 16);
+      options.pt00_fp_hi = (unsigned)strtoul(value.c_str(), nullptr, 16);
     } else if (key == "pt00_insn_lo") {
-      g_pt00_insn_lo = (unsigned)strtoul(value.c_str(), nullptr, 16);
+      options.pt00_insn_lo = (unsigned)strtoul(value.c_str(), nullptr, 16);
     } else if (key == "pt00_insn_hi") {
-      g_pt00_insn_hi = (unsigned)strtoul(value.c_str(), nullptr, 16);
+      options.pt00_insn_hi = (unsigned)strtoul(value.c_str(), nullptr, 16);
     } else if (key == "pt00_jcc_flip") {
-      g_pt00_jcc_flip = (unsigned)strtoul(value.c_str(), nullptr, 16);
+      options.pt00_jcc_flip = (unsigned)strtoul(value.c_str(), nullptr, 16);
     } else if (key == "max_instructions") {
       if (number > 0) options.max_instructions = number;
     } else if (key == "frame_log_every") {
@@ -1625,28 +1624,35 @@ void RunEngineOn(System& system,
   // 诊断：dump_scenes=7300,7450 → 把这几幕的脚本反汇编打到日志（引擎启动就做，
   // 不需要真的走到那一幕）。用来读「小游戏那几段循环到底在等什么」。
   // 取证开关：让执行器记录对 ctx 块 / 低地址的读写（看 DLL 在找哪个引擎数组）
+  // A stopped engine can restart in the same process with a different
+  // game directory. Re-read the DLL lazily and apply even empty options.
+  pt00emu::Reset();
+  g_objbtn_group = 2;
   pt00emu::SetTraceCtx(diag.pt00_trace_ctx);
   pt00emu::SetTick31(diag.pt00_tick31);
   pt00emu::SetIntgHack(diag.pt00_intg_hack);
   pt00emu::SetVerbose(diag.pt00_verbose);
   SetLbVerbose(diag.pt00_verbose);
   /* max_lines = -1：只进环形缓冲，步数上限时才整环转储（避免每帧几十条刷屏）。 */
-  if (diag.pt00_watch != 0)
-    pt00emu::SetWatch(diag.pt00_watch, -1);
-  if (!diag.pt00_peek.empty()) pt00emu::SetPeek(diag.pt00_peek);
+  pt00emu::SetWatch(diag.pt00_watch, -1);
+  pt00emu::SetPeek(diag.pt00_peek);
   pt00emu::SetRunCtos(diag.pt00_run_ctors);
-  if (!diag.intd_pin.empty()) pt00emu::SetIntdPin(diag.intd_pin);
-  if (!diag.intd_bias.empty()) pt00emu::SetIntdBias(diag.intd_bias);
+  pt00emu::SetIntdPin(diag.intd_pin);
+  pt00emu::SetIntdBias(diag.intd_bias);
   // 版本标记：用来一眼确认设备上跑的是不是"带 ctors 开关"这一版 APK。
   std::fprintf(stderr, "[pt00] diag: run_ctors=%d peek=\"%s\"\n",
                diag.pt00_run_ctors ? 1 : 0, diag.pt00_peek.c_str());
   // 上限 6000 行：大约覆盖 func 50 的 6~8 次调用。
   // （第一轮设成 600，结果只装下一次「没击中」的调用，击中支被截断了。）
-  if (g_pt00_fp_lo != 0 && g_pt00_fp_hi > g_pt00_fp_lo)
-    pt00emu::SetFpTrace(g_pt00_fp_lo, g_pt00_fp_hi, 6000);
-  if (g_pt00_insn_lo != 0 && g_pt00_insn_hi > g_pt00_insn_lo)
-    pt00emu::SetInsnTrace(g_pt00_insn_lo, g_pt00_insn_hi, 6000);
-  if (g_pt00_jcc_flip != 0) pt00emu::SetJccFlip(g_pt00_jcc_flip);
+  if (diag.pt00_fp_lo != 0 && diag.pt00_fp_hi > diag.pt00_fp_lo)
+    pt00emu::SetFpTrace(diag.pt00_fp_lo, diag.pt00_fp_hi, 6000);
+  else
+    pt00emu::SetFpTrace(0, 0, 0);
+  if (diag.pt00_insn_lo != 0 && diag.pt00_insn_hi > diag.pt00_insn_lo)
+    pt00emu::SetInsnTrace(diag.pt00_insn_lo, diag.pt00_insn_hi, 6000);
+  else
+    pt00emu::SetInsnTrace(0, 0, 0);
+  pt00emu::SetJccFlip(diag.pt00_jcc_flip);
   if (!diag.dump_scenes.empty()) {
     // `dump_scenes=all` → 把 **全部** 场景反汇编写文件（351 幕约 35MB，走 logcat 必爆缓冲）。
     // 其余写法是逗号分隔的场景号，同样写文件（但只有列出的那几幕）。
@@ -2038,7 +2044,6 @@ void RunEngineOn(System& system,
   auto next_frame_deadline = std::chrono::steady_clock::now();
   rlvm_android::LogicClock logic_clock(diag.logic_hz, next_frame_deadline);
   int logic_ticks = 0;
-  pt00emu::BeginScriptSlice(false);
   // global memory 的定期落盘兜底（见下面循环里的说明）。
   unsigned int last_global_flush = system.event().GetTicks();
   std::string stop_reason = "instruction budget exhausted";
