@@ -2453,8 +2453,9 @@ void RunEngineOn(System& system,
     }
   }
 
-  // 影片：引擎循环结束就收摊（停解码线程、释放解码器与 fd）。
+  // 在保存全局数据前停止所有音频，避免慢速存储拖延停播。
   rlvm_android::MovPlayer::Instance().Stop();
+  rlvm_android::AudioEngine::Instance().Shutdown();
   report += "mov frames decoded = " +
             std::to_string(rlvm_android::MovPlayer::Instance().decoded_frames()) +
             " dropped = " +

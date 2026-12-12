@@ -186,7 +186,10 @@ struct MovPlayer::Impl {
   void DecodeLoop(int fd);
 };
 
-MovPlayer::MovPlayer() : impl_(new Impl) {}
+MovPlayer::MovPlayer() : impl_(new Impl) {
+  // Stop() uses the mixer even during static destruction.
+  AudioEngine::Instance();
+}
 
 MovPlayer::~MovPlayer() {
   Stop();

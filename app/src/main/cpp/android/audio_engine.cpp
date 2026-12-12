@@ -571,7 +571,10 @@ AudioEngine::Stats AudioEngine::GetStats() const {
   return stats;
 }
 
+AudioEngine::~AudioEngine() { Shutdown(); }
+
 bool AudioEngine::Start() {
+  std::lock_guard<std::mutex> lock(stream_mutex_);
   if (running_.load()) return true;
 
   if (channels_.empty()) {
@@ -613,14 +616,13 @@ bool AudioEngine::Start() {
   shutdown_requested_.store(false);
   running_.store(true);
 
-  std::thread([this]() { DecoderLoop(); }).detach();
-  decoder_thread_started_ = 1;
+  decoder_thread_ = std::thread(&AudioEngine::DecoderLoop, this);
 
   result = AAudioStream_requestStart(stream);
   if (result != AAUDIO_OK) {
     last_error_ = std::string("AAudioStream_requestStart: ") +
                   AAudio_convertResultToText(result);
-    Shutdown();
+    ShutdownLocked();
     return false;
   }
 
@@ -631,6 +633,11 @@ bool AudioEngine::Start() {
 }
 
 void AudioEngine::Shutdown() {
+  std::lock_guard<std::mutex> lock(stream_mutex_);
+  ShutdownLocked();
+}
+
+void AudioEngine::ShutdownLocked() {
   shutdown_requested_.store(true);
   running_.store(false);
   if (stream_ != nullptr) {
@@ -639,7 +646,16 @@ void AudioEngine::Shutdown() {
     AAudioStream_close(stream);
     stream_ = nullptr;
   }
-  // 解码线程会自行观察到 shutdown_requested_ 并退出。
+  // A new session must never revive the previous decoder or a queued BGM.
+  if (decoder_thread_.joinable()) decoder_thread_.join();
+  if (!channels_.empty()) {
+    channels_.clear();
+    mix_voice_playing_.store(false);
+    mix_duck_cur_pct_ = 100;
+    ResetPeak();
+    __android_log_print(ANDROID_LOG_INFO, kLogTag,
+                        "session closed: stream stopped, decoder joined, channels cleared");
+  }
 }
 
 std::unique_ptr<AudioSource> AudioEngine::OpenSource(int fd,
@@ -839,6 +855,7 @@ void AudioEngine::SetAudioMix(int voice_pct, int bgm_pct, int duck_pct) {
  * 而屏幕已经熄灭、引擎也停摆了，没有任何理由继续唤醒它。
  */
 void AudioEngine::SetSuspended(bool suspended) {
+  std::lock_guard<std::mutex> lock(stream_mutex_);
   if (suspended_.exchange(suspended) == suspended) return;  // 状态没变就别动流
 
   // stream_ 由 Start()/Shutdown() 写入，先取到本地再判断。

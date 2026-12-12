@@ -1,0 +1,1 @@
+{"content":"离线 assembleDebug 通过，签名校验通过。adb install -r 更新独立 Test。LBEX 5月13日同一句台词复测 483e2ab，X 收起角色框，右键退出，再开保持收起。剧情 BGM 播放时停止，AAudioStream_close 返回 0，线程回收、通道清空、RUN OK。同进程再次启动，初始 active_channels=0，BGM32.nwa 循环播放后第二次停止也通过。未修改正式包。","type":"verification","date":"2026-12-12"}

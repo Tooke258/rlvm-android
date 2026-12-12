@@ -939,7 +939,11 @@ AndroidSystem::AndroidSystem(Gameexe& gameexe)
       text_system_(new AndroidTextSystem(*this, gameexe)),
       sound_system_(new AndroidSoundSystem(*this)) {}
 
-AndroidSystem::~AndroidSystem() = default;
+AndroidSystem::~AndroidSystem() {
+  // 也覆盖异常和提前返回。影片生产者退出后才能销毁混音通道。
+  rlvm_android::MovPlayer::Instance().Stop();
+  rlvm_android::AudioEngine::Instance().Shutdown();
+}
 
 // 合成一帧并按上游约定清脏标记。抽成函数是为了让"合帧时机"可切：
 // 现行为在脚本之后调用，`refresh_before_run=1` 时改为脚本之前调用（上游次序）。

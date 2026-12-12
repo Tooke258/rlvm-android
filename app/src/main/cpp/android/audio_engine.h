@@ -17,6 +17,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <mutex>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -226,7 +228,8 @@ class AudioEngine {
 
  private:
   AudioEngine() = default;
-  ~AudioEngine() = default;
+  ~AudioEngine();
+  void ShutdownLocked();
   AudioEngine(const AudioEngine&) = delete;
   AudioEngine& operator=(const AudioEngine&) = delete;
 
@@ -247,7 +250,9 @@ class AudioEngine {
   int mix_duck_cur_pct_ = 100;
   std::string last_error_;
   void* stream_ = nullptr;   // AAudioStream*
-  int decoder_thread_started_ = 0;
+  // Only control threads take this mutex. The AAudio callback never does.
+  std::mutex stream_mutex_;
+  std::thread decoder_thread_;
 
   std::atomic<unsigned long long> callbacks_{0};
   std::atomic<unsigned long long> frames_rendered_{0};
