@@ -1,5 +1,6 @@
 #include "android/mov_player.h"
 #include "android/movie_timing.h"
+#include "android/opening_input.h"
 
 #include <android/log.h>
 #include <media/NdkMediaCodec.h>
@@ -278,6 +279,11 @@ void MovPlayer::Stop() {
 
 bool MovPlayer::playing() const {
   return impl_->alive.load() && !impl_->finished.load();
+}
+
+bool MovPlayer::IsLbOpening(const std::string& disk, int scene) const {
+  std::lock_guard<std::mutex> lock(impl_->m);
+  return rlvm_android::IsLbOpening(disk, scene, impl_->file_id, impl_->loop);
 }
 
 long long MovPlayer::decoded_frames() const { return impl_->decoded.load(); }
@@ -714,7 +720,6 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
       // 重新喂一遍序列头没问题）。音频源已在引擎里持续播放，这里只是重新喂 ES，
       // 环形缓冲里残留的尾巴最多造成一次听感上的极小重叠（几秒量级）。
       if (::lseek(fd, 0, SEEK_SET) < 0) {
-        loop = false;
         break;
       }
       flush_video(true);

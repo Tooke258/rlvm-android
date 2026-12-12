@@ -15,6 +15,7 @@
 #include <string>
 #include <vector>
 
+#include "android/opening_input.h"
 #include "systems/base/event_system.h"
 #include "systems/base/sound_system.h"
 #include "systems/base/system.h"
@@ -55,6 +56,9 @@ class AndroidEventSystem : public EventSystem {
   void Wait(unsigned int milliseconds) const override;
   bool ShiftPressed() const override;
   bool CtrlPressed() const override;
+  void BeginOpening();
+  bool OpeningActive() const { return opening_.active(); }
+  void EndOpening() { opening_.End(); }
   Point GetCursorPos() override;
   void GetCursorPos(Point& position, int& button1, int& button2) override;
   void FlushMouseClicks() override;
@@ -145,7 +149,7 @@ class AndroidEventSystem : public EventSystem {
   // Shift / Ctrl 的按住状态（ShiftPressed()/CtrlPressed() 要如实回答；Ctrl 是
   // "按住跳过"的判定来源）。
   bool shift_pressed_ = false;
-  bool ctrl_pressed_ = false;
+  rlvm_android::OpeningInput opening_;
   // 当前按住的键（只按 RLKEY 码存；脚本用到的码都在 0..100 与 273..306 区间）。
   static constexpr int kMaxKeyCode = 512;
   bool key_held_[kMaxKeyCode] = {};

@@ -1,0 +1,1 @@
+{"type":"verification","content":"补充 D-036。SEEN514 的首播 movPlayEx 后有 goto，不能依赖 movPlayExC 必然执行。仅 LB_EX.ENV SEEN514 非循环 OP00 暂停剧情，保留合成与事件，结束复位模式，按住的 Ctrl 松开后重按生效。通用点击跳片转到引擎线程并消费抬起。脚本 HUD 的 intF[1018] 和 intF[1027] 从模式查询更新，不直接改存档或脚本变量。MSVC opening_input_test、movie_timing_test 通过，另抽取桥接代码模拟自然完成与点击跳过各 500 轮，未推进剧情，结束复位且可重新开启。离线 assembleDebug 通过。adb 无设备，待真机回归。","date":"2026-12-12"}

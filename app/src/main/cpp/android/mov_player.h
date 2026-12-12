@@ -39,6 +39,7 @@ class MovPlayer {
 
   // 影片是否还在放（放完/被打断都算 false）。
   bool playing() const;
+  bool IsLbOpening(const std::string& disk, int scene) const;
 
   // 引擎线程每帧调用（AndroidGraphicsSystem::EndFrame）：把当前该显示的帧贴到
   // dst 上；没有影片、或还没有解出可显示的帧时什么都不做。

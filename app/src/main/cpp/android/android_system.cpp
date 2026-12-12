@@ -13,6 +13,7 @@
 
 #include "android/android_graphics.h"
 #include "android/app_log.h"
+#include "android/mov_player.h"
 #include "android/audio_engine.h"
 #include "android/font_engine.h"
 #include "android/game_file_system.h"
@@ -161,6 +162,14 @@ void AndroidEventSystem::ExecuteEventSystem(RLMachine& machine) {
 
   for (size_t i = 0; i < events.size(); ++i) {
     const PendingTouch& event = events[i];
+    auto& movie = rlvm_android::MovPlayer::Instance();
+    if (opening_.ConsumeTouch(event.action, movie.playing())) {
+      if (event.action == 0) {
+        movie.Stop();
+        rlvm_android::AppendAppLogLine("mov: 点击跳过影片");
+      }
+      continue;
+    }
 
     // 同一批里「按下」紧接着「抬起」时，把抬起推迟到下一帧：
     // RealLive 脚本经常先看 button == 1（按住）再看 == 2（已松开），
@@ -200,7 +209,7 @@ void AndroidEventSystem::ExecuteEventSystem(RLMachine& machine) {
     if (key.code == RLKEY_LSHIFT || key.code == RLKEY_RSHIFT) {
       shift_pressed_ = key.pressed;
     } else if (key.code == RLKEY_LCTRL || key.code == RLKEY_RCTRL) {
-      ctrl_pressed_ = key.pressed;
+      if (opening_.ConsumeCtrl(key.code == RLKEY_RCTRL, key.pressed)) continue;
     }
     if (key.code >= 0 && key.code < kMaxKeyCode) key_held_[key.code] = key.pressed;
     // 诊断（对应 docs/INPUT-KEY-RECON.md §2 的实验 B）：按键是"被当前 long op 吃掉"，
@@ -243,7 +252,13 @@ void AndroidEventSystem::Wait(unsigned int milliseconds) const {
 
 bool AndroidEventSystem::ShiftPressed() const { return shift_pressed_; }
 
-bool AndroidEventSystem::CtrlPressed() const { return ctrl_pressed_; }
+void AndroidEventSystem::BeginOpening() {
+  opening_.Begin();
+  key_held_[RLKEY_LCTRL] = key_held_[RLKEY_RCTRL] = false;
+  FlushMouseClicks();
+}
+
+bool AndroidEventSystem::CtrlPressed() const { return opening_.ctrl(); }
 
 bool AndroidEventSystem::IsKeyHeld(int rl_key_code) const {
   return rl_key_code >= 0 && rl_key_code < kMaxKeyCode && key_held_[rl_key_code];
@@ -1001,7 +1016,8 @@ void AndroidSystem::Run(RLMachine& machine) {
   //
   // 设备侧诊断文件写 dirty_gate=0 可以退回旧行为做对比。
   if (!IsRefreshBeforeRun() &&
-      (!IsDirtyGateEnabled() || graphics_->screen_needs_refresh() ||
+      (event_system_->OpeningActive() || !IsDirtyGateEnabled() ||
+       graphics_->screen_needs_refresh() ||
        graphics_->notices_muted() != rlvm_android::LbMuteEveDisplayWanted())) {
     RefreshAndClearDirty(*graphics_);
   }

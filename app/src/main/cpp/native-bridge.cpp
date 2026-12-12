@@ -2336,14 +2336,33 @@ void RunEngineOn(System& system,
       }
     }
 
-    const unsigned int slice_start = system.event().GetTicks();
-    unsigned int now = slice_start;
-    do {
-      machine.ExecuteNextInstruction();
-      ++executed;
-      now = system.event().GetTicks();
-    } while (!machine.CurrentLongOperation() && !system.force_wait() &&
-             (now - slice_start < 10));
+    auto& movie = rlvm_android::MovPlayer::Instance();
+    auto& input = static_cast<AndroidEventSystem&>(system.event());
+    const bool playing = movie.playing();
+    if (input.OpeningActive() && !playing) {
+      input.EndOpening();
+      if (system.text().auto_mode()) system.text().SetAutoMode(false);
+      if (system.text().skip_mode()) system.text().SetSkipMode(false);
+      system.clear_force_fast_forward();
+      rlvm_android::AppendAppLogLine("mov: OP 结束，手动继续");
+    }
+    // 只暂停字节码。输入、合成、音频和定期落盘照常执行。
+    if (!input.OpeningActive()) {
+      const unsigned int slice_start = system.event().GetTicks();
+      unsigned int now = slice_start;
+      do {
+        machine.ExecuteNextInstruction();
+        ++executed;
+        now = system.event().GetTicks();
+      } while (!machine.CurrentLongOperation() && !system.force_wait() &&
+               (now - slice_start < 10));
+      // mov 指令在起播时设置 force_wait，时间片在下一条剧情指令前结束。
+      if (!playing && movie.playing() &&
+          movie.IsLbOpening(gameexe("DISKMARK").ToString(""), machine.SceneNumber())) {
+        input.BeginOpening();
+        rlvm_android::AppendAppLogLine("mov: LBEX OP 暂停剧情，取消自动与快进");
+      }
+    }
     system.set_force_wait(false);
 
     // 渲染树导出（面板「导出渲染树」按钮）：只在引擎线程里读 graphics，导出一次。
@@ -2796,14 +2815,7 @@ void TouchEvent(JNIEnv* /*env*/, jobject /*thiz*/, jint action, jfloat x, jfloat
   AndroidSystem* system = g_current_system.load();
   if (system == nullptr) return;  // 引擎没在跑，忽略
 
-  // 影片播放中点一下 = 跳过（v0.2.3 / M4）。这一下**不转发**给脚本，
-  // 否则跳过影片的同时还会顺手推进一句对话。
-  if (action == 0 /* TOUCH_DOWN */ && rlvm_android::MovPlayer::Instance().playing()) {
-    rlvm_android::MovPlayer::Instance().Stop();
-    rlvm_android::AppendAppLogLine("mov: 点击跳过影片");
-    return;
-  }
-
+  // 影片跳过和配套的抬起在引擎线程一起消费，避免 UI 线程并发 Stop。
   // buttons 为 0 时退回诊断文件的缺省值（1=左键 2=右键 3=两者）。
   const int resolved = buttons != 0 ? static_cast<int>(buttons)
                                     : g_touch_buttons.load();
