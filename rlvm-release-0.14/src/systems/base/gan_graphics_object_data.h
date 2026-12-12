@@ -68,6 +68,14 @@ class GanGraphicsObjectData : public GraphicsObjectData {
   virtual bool IsAnimation() const override { return true; }
   virtual void PlaySet(int set) override;
 
+  // An explicit objPattNo replaces a looping pose, even if the stored
+  // pattern number is unchanged. Preserve one-shot playback and waits.
+  void UseStaticPattern() {
+    if (!loops_animation()) return;
+    set_is_currently_playing(false);
+    current_set_ = current_frame_ = -1;
+  }
+
  protected:
   // Resets to the first frame.
   virtual void LoopAnimation() override;

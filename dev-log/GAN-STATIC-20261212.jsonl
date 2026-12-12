@@ -1,0 +1,1 @@
+{"date":"2026-12-12","content":"旧机渲染树多只猫 patt=5、7、11 仍在使用同组 GAN 循环。显式 SetPattNo 时退出循环并同时清除帧和组，保留单次动画和等待。assembleDebug 成功，待真机复测。","type":"verification"}

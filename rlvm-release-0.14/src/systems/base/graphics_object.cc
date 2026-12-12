@@ -43,6 +43,7 @@
 #include <string>
 #include <vector>
 
+#include "systems/base/gan_graphics_object_data.h"
 #include "systems/base/graphics_object_data.h"
 #include "systems/base/object_mutator.h"
 
@@ -292,6 +293,8 @@ int GraphicsObject::GetPattNo() const {
 void GraphicsObject::SetPattNo(const int in) {
   MakeImplUnique();
   impl_->patt_no_ = in;
+  if (auto* gan = dynamic_cast<GanGraphicsObjectData*>(object_data_.get()))
+    gan->UseStaticPattern();
 }
 
 void GraphicsObject::SetMono(const int in) {
