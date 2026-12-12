@@ -1,0 +1,1 @@
+{"type":"verification","content":"按前景已有的 order、layer、depth、对象编号排序，空层与有序层跳过重排，复用父对象的临时存储，不序列化。MSVC child_draw_order_test 和 assembleDebug 通过，场景遮挡未真机确认。","date":"2026-12-12"}

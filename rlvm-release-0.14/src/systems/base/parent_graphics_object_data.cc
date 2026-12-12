@@ -56,11 +56,11 @@ LazyArray<GraphicsObject>& ParentGraphicsObjectData::objects() {
 void ParentGraphicsObjectData::Render(const GraphicsObject& go,
                                       const GraphicsObject* parent,
                                       std::ostream* tree) {
-  AllocatedLazyArrayIterator<GraphicsObject> it = objects_.begin();
-  AllocatedLazyArrayIterator<GraphicsObject> end = objects_.end();
-  for (; it != end; ++it) {
-    it->Render(it.pos(), &go, tree);
+  draw_order_.Clear();
+  for (auto it = objects_.begin(), end = objects_.end(); it != end; ++it) {
+    draw_order_.Add(it->z_order(), it->z_layer(), it->z_depth(), it.pos());
   }
+  draw_order_.ForEach([&](int id) { objects_[id].Render(id, &go, tree); });
 }
 
 int ParentGraphicsObjectData::PixelWidth(

@@ -32,6 +32,7 @@
 #include <iosfwd>
 
 #include "systems/base/graphics_object_data.h"
+#include "systems/base/child_draw_order.h"
 #include "utilities/lazy_array.h"
 
 class GraphicsObject;
@@ -69,6 +70,8 @@ class ParentGraphicsObjectData : public GraphicsObjectData {
   ParentGraphicsObjectData();
 
   LazyArray<GraphicsObject> objects_;
+  // Rebuilt from current properties on each render. Never serialized.
+  ChildDrawOrder draw_order_;
 
   friend class boost::serialization::access;
   template <class Archive>
