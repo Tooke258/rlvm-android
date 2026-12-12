@@ -33,6 +33,7 @@
 #include <boost/archive/text_iarchive.hpp>
 
 #include "systems/base/gan_graphics_object_data.h"
+#include "systems/base/gan_timing.h"
 
 #include <boost/serialization/export.hpp>
 #include <boost/filesystem/fstream.hpp>
@@ -248,26 +249,16 @@ GraphicsObjectData* GanGraphicsObjectData::Clone() const {
 }
 
 void GanGraphicsObjectData::Execute(RLMachine& machine) {
-  if (is_currently_playing() && current_frame_ >= 0) {
-    unsigned int current_time = system_.event().GetTicks();
-    unsigned int time_since_last_frame_change =
-        current_time - time_at_last_frame_change_;
-
-    const vector<Frame>& current_set = animation_sets.at(current_set_);
-    unsigned int frame_time = (unsigned int)(current_set[current_frame_].time);
-    if (time_since_last_frame_change > frame_time) {
-      current_frame_++;
-      if (size_t(current_frame_) == current_set.size()) {
-        current_frame_--;
-        // endAnimation() can delete this, so it needs to be the last thing
-        // done in this code path...
-        EndAnimation();
-      } else {
-        time_at_last_frame_change_ = current_time;
-        system_.graphics().MarkScreenAsDirty(GUT_DISPLAY_OBJ);
-      }
-    }
-  }
+  if (!is_currently_playing() || current_frame_ < 0) return;
+  const unsigned int now = system_.event().GetTicks();
+  const unsigned int elapsed = now - time_at_last_frame_change_;
+  unsigned int remaining = elapsed;
+  const bool done = AdvanceGanFrames(animation_sets.at(current_set_),
+                                     loops_animation(), current_frame_, remaining);
+  if (remaining == elapsed) return;
+  time_at_last_frame_change_ = now - remaining;
+  system_.graphics().MarkScreenAsDirty(GUT_DISPLAY_OBJ);
+  if (done) EndAnimation();  // AFTER_CLEAR may delete this.
 }
 
 void GanGraphicsObjectData::LoopAnimation() { current_frame_ = 0; }
@@ -370,8 +361,12 @@ void GanGraphicsObjectData::ObjectInfo(std::ostream& tree) {
 }
 
 void GanGraphicsObjectData::PlaySet(int set) {
-  // 诊断：谁启动了 Gan 动画、集合是否越界（越界会在 CurrentSurface/SrcRect 里抛
-  // std::out_of_range，把整帧渲染带走 —— 表现就是"画面冻住不动"）。
+  // Reject the command before it can leave a broken index for rendering.
+  if (set < 0 || static_cast<size_t>(set) >= animation_sets.size() ||
+      animation_sets[set].empty()) {
+    throw rlvm::Exception("Invalid GAN set " + std::to_string(set) +
+                          " in " + gan_filename_);
+  }
   set_is_currently_playing(true);
   current_set_ = set;
   current_frame_ = 0;
@@ -390,7 +385,12 @@ void GanGraphicsObjectData::load(Archive& ar, unsigned int version) {
   // Saving |time_at_last_frame_change_| as part of the format is obviously a
   // mistake, but is now baked into the file format. Ask the clock for a more
   // suitable value.
-  if (time_at_last_frame_change_ != 0) {
+  if (current_set_ < 0 || static_cast<size_t>(current_set_) >= animation_sets.size() ||
+      current_frame_ < 0 ||
+      static_cast<size_t>(current_frame_) >= animation_sets[current_set_].size()) {
+    current_set_ = current_frame_ = -1;
+    set_is_currently_playing(false);
+  } else {
     time_at_last_frame_change_ = system_.event().GetTicks();
     system_.graphics().MarkScreenAsDirty(GUT_DISPLAY_OBJ);
   }

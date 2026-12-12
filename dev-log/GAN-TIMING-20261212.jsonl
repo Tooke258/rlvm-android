@@ -1,0 +1,1 @@
+{"date":"2026-12-12","type":"verification","content":"GAN 变帧长按实际时间推进，过长间隔按整周期跳过；非正时长按 1ms 处理，未用原版标定。MSVC 编译 tools/_smoke/gan_timing_test.cpp，1806 组逐毫秒对照及 UINT_MAX 零时长循环通过。assembleDebug 成功。"}
