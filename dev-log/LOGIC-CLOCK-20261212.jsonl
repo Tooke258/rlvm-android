@@ -1,0 +1,2 @@
+{"date":"2026-12-12","type":"fix","content":"logic_hz 同时约束 system.Run 与字节码时间片。仅渲染轮次跳过输入消费、诊断写入和脚本执行。按周期保留相位，长时间卡顿不追帧。frame_hz 和 logic_hz 改为单次运行配置，默认不限速。"}
+{"date":"2026-12-12","type":"verification","content":"MSVC C++17 编译运行 tools/_smoke/logic_clock_test.cpp，37Hz 目标，模拟 10s 的 37/60/90/120/144Hz 轮询各 370 步，24Hz 轮询为 240 步；暂停恢复、边界与不限速断言通过。gradlew.bat --offline assembleDebug 成功。未验证真机脚本节奏或 DLL 调用率。"}

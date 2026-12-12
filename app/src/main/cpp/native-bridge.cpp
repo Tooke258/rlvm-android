@@ -46,6 +46,7 @@
 #include "android/game_file_system.h"
 #include "android/jni_saf_backend.h"
 #include "android/log_redirect.h"
+#include "android/logic_clock.h"
 #include "android/mov_probe.h"
 #include "android/mov_player.h"
 #include "android/app_log.h"
@@ -100,24 +101,6 @@ unsigned int g_frame_serial = 0;
 int g_frame_log_every = 0;
 // 合成成本日志（diag 键 blit_cost=1 打开）。见 RunEngineOn 里 progress 行旁边的说明。
 bool g_blit_cost_log = false;
-// 逻辑帧节拍器（diag frame_hz=N，0 = 不限速 = 原行为）。
-//
-// 为什么需要：PT00 小游戏那套 DLL 逻辑全部是「每帧固定步长」——球速、投球
-// 动画、野手 AI 都按帧计数。真机实测逻辑帧约 66 fps，而原生端一球约 2 秒
-// ≈ 51 帧（≈26~30 fps），于是手机上同样的动作在墙钟时间上快 2~2.5 倍：
-// 球显得又硬又急，玩家也来不及在击球窗口（球到击球区 50~150 单位）里按键，
-// func 50 就走「没击中」的兜底分支 ⇒ 球朝打者身后飞。
-// 这里只做平台层限速，**不改 DLL / 脚本语义**；frame_hz=0 可完全退回原行为。
-int g_frame_hz = 0;
-// 逻辑帧与渲染帧**解耦**（diag logic_hz=N，0 = 关 = 原行为）。
-//
-// 为什么需要：frame_hz 是把整条主循环（逻辑 + 抓帧）一起限速，渲染也跟着掉；
-// 而原生端不是这样 —— PC 实测 intD[760] 引擎帧 59/s，但球的推进只有
-// 1448 单位/秒 ÷ 38.6 单位/帧 ≈ 37.5 逻辑帧/s，也就是"渲染跑满、逻辑按固定
-// 周期走"。所以正确的旋钮是给_logic_限速，而不是给 loop 限速：
-//   logic_hz=N → 每 1/N 秒才执行一次 system.Run（脚本/DLL 前进一格），
-//                其余循环只做刷新与抓帧，渲染不被拖慢。
-int g_logic_hz = 0;
 // 定点 x87 追踪的地址区间（十六进制，diag pt00_fp_lo / pt00_fp_hi）。
 // 例：盯 func 50 的角度解算 → pt00_fp_lo=10003BB0 pt00_fp_hi=10004380
 unsigned g_pt00_fp_lo = 0, g_pt00_fp_hi = 0;
@@ -309,6 +292,9 @@ class CurrentSystemGuard {
 };
 
 struct DiagOptions {
+  // 按运行实例读取，移除配置后不能沿用上一局的限速。
+  int frame_hz = 0;  // 整个循环
+  int logic_hz = 0;  // 系统更新与字节码时间片，0 表示每轮都执行
   bool trace = false;
   // 诊断：dump_scenes=7300,7450 → 引擎启动时把这几幕的脚本反汇编打到日志
   // （用来读小游戏那段循环在等什么；不需要真的走到小游戏）
@@ -709,9 +695,9 @@ DiagOptions LoadDiagOptions() {
     } else if (key == "time_budget_ms") {
       if (number > 0) options.time_budget_ms = number;
     } else if (key == "frame_hz") {
-      if (number >= 0) g_frame_hz = number;
+      if (number >= 0) options.frame_hz = number;
     } else if (key == "logic_hz") {
-      if (number >= 0) g_logic_hz = number;
+      if (number >= 0) options.logic_hz = number;
     } else if (key == "pt00_fp_lo") {
       g_pt00_fp_lo = (unsigned)strtoul(value.c_str(), nullptr, 16);
     } else if (key == "pt00_fp_hi") {
@@ -2007,6 +1993,8 @@ void RunEngineOn(System& system,
             " blit_fast=" + std::string(diag.blit_fast ? "on" : "off") +
             " dirty_gate=" + std::string(diag.dirty_gate ? "on" : "off") +
             " refresh_before_run=" + std::string(diag.refresh_before_run ? "on" : "off") +
+            " frame_hz=" + std::to_string(diag.frame_hz) +
+            " logic_hz=" + std::to_string(diag.logic_hz) +
             " time_budget_ms=" + std::to_string(diag.time_budget_ms) +
             " max_instructions=" + std::to_string(max_instructions) +
             " frame_log_every=" + std::to_string(diag.frame_log_every) + "\n";
@@ -2039,14 +2027,11 @@ void RunEngineOn(System& system,
   int frames_presented = 0;
   // 节拍器状态：目标时刻按固定周期递增；落后时不补帧（避免积压后猛跑）。
   std::chrono::microseconds frame_period(0);
-  if (g_frame_hz > 0)
-    frame_period = std::chrono::microseconds(1000000 / g_frame_hz);
+  if (diag.frame_hz > 0)
+    frame_period = std::chrono::microseconds(1000000 / diag.frame_hz);
   auto next_frame_deadline = std::chrono::steady_clock::now();
-  // 逻辑时钟（logic_hz，见 g_logic_hz 的说明）：与渲染解耦，单独限速。
-  std::chrono::microseconds logic_period(0);
-  if (g_logic_hz > 0)
-    logic_period = std::chrono::microseconds(1000000 / g_logic_hz);
-  auto next_logic_deadline = std::chrono::steady_clock::now();
+  rlvm_android::LogicClock logic_clock(diag.logic_hz, next_frame_deadline);
+  int logic_ticks = 0;
   // global memory 的定期落盘兜底（见下面循环里的说明）。
   unsigned int last_global_flush = system.event().GetTicks();
   std::string stop_reason = "instruction budget exhausted";
@@ -2089,20 +2074,18 @@ void RunEngineOn(System& system,
 
     // 逻辑：logic_hz>0 时只在到点的循环里前进，其余循环跳过脚本执行；
     // 渲染/抓帧仍然每轮都做，所以限的是逻辑节奏、不是画面帧率。
-    bool logic_due = true;
-    if (g_logic_hz > 0) {
-      const auto logic_now = std::chrono::steady_clock::now();
-      logic_due = (logic_now >= next_logic_deadline);
-      if (logic_due) next_logic_deadline = logic_now + logic_period;
+    const bool logic_due = logic_clock.Tick(std::chrono::steady_clock::now());
+    if (logic_due) {
+      system.Run(machine);
+      ++logic_ticks;
     }
-    if (logic_due) system.Run(machine);
     if (graphics != nullptr) {
       if (!logic_due) graphics->Refresh(nullptr);  // 保持画面每轮都合成
       CaptureFrame(*graphics);
       ++frames_presented;
     }
-    // 节拍器：把「一帧的墙钟时长」钉在 1/frame_hz 上（见 g_frame_hz 的说明）。
-    if (g_frame_hz > 0) {
+    // 节拍器：把「一帧的墙钟时长」钉在 1/frame_hz 上（见 diag.frame_hz 的说明）。
+    if (diag.frame_hz > 0) {
       next_frame_deadline += frame_period;
       const auto frame_now = std::chrono::steady_clock::now();
       if (next_frame_deadline > frame_now) {
@@ -2115,9 +2098,9 @@ void RunEngineOn(System& system,
     // 进度日志：定位「跑很久但没有输出」这类问题。
     if (frames_presented % 60 == 0) {
       __android_log_print(ANDROID_LOG_INFO, kLogTag,
-                          "progress: frames=%d instructions=%d elapsed=%ums rss=%ldkB",
+                          "progress: frames=%d instructions=%d elapsed=%ums rss=%ldkB logic_ticks=%d",
                           frames_presented, executed,
-                          system.event().GetTicks() - started, CurrentRssKb());
+                          system.event().GetTicks() - started, CurrentRssKb(), logic_ticks);
       // 合成成本（D-022 探针）：每 60 帧（≈1 秒）打一次 —— 回答「卡在哪一层」。
       // 计数一直在维护（见 android_graphics.cpp 的 g_blit_*），但此前**没有任何消费者**，
       // 所以从没被量过。用 diag 的 blit_cost=1 打开（默认关，避免刷日志）。
@@ -2154,6 +2137,10 @@ void RunEngineOn(System& system,
       audio.ResetPeak();
     }
 
+
+    // 仅渲染的轮次不能重复消费输入、推进诊断投球或执行脚本/DLL。
+    // system.Run 本身只更新子系统，真正的字节码执行在本轮末尾。
+    if (!logic_due) continue;
 
     // 上游在遇到长操作时只跳出**内层**时间片（把控制权让给这一帧），
     // 外层循环继续推进——长操作本身由后续的 ExecuteNextInstruction 轮询。
@@ -2444,6 +2431,7 @@ void RunEngineOn(System& system,
             "\n";
 
   report += "instructions executed = " + std::to_string(executed) + "\n";
+  report += "logic ticks = " + std::to_string(logic_ticks) + "\n";
   report += "frames presented = " + std::to_string(frames_presented) + "\n";
   report += "stop reason = " + stop_reason + "\n";
   report += "halted = " + std::string(machine.halted() ? "yes" : "no") + "\n";
