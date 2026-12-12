@@ -29,6 +29,11 @@
 
 #include <ostream>
 
+#ifdef __ANDROID__
+#include "android/android_graphics.h"
+#include "android/mirrored_object.h"
+#endif
+
 #include "systems/base/graphics_object.h"
 #include "systems/base/graphics_object_of_file.h"
 #include "systems/base/surface.h"
@@ -97,6 +102,15 @@ void GraphicsObjectData::Render(const GraphicsObject& go,
       *tree << std::endl;
     }
 
+#ifdef __ANDROID__
+    // Intersect positive bounds only. The Android sampler needs the original
+    // signed extent and source pattern even when the viewport cuts a sprite.
+    const bool mirrored = dst.width() < 0 || dst.height() < 0;
+    const Rect pattern = src;
+    const Rect directed_dst = dst;
+    if (mirrored) dst = rlvm_android::ObjectBounds(dst);
+#endif
+
     if (parent && parent->has_own_clip_rect()) {
       // In Little Busters, a parent clip rect is used to clip text scrolling
       // in the battle system. rlvm has the concept of parent objects badly
@@ -152,6 +166,14 @@ void GraphicsObjectData::Render(const GraphicsObject& go,
       }
     }
 
+#ifdef __ANDROID__
+    if (mirrored) {
+      if (auto android = dynamic_cast<const AndroidSurface*>(surface.get())) {
+        android->RenderMirroredObject(pattern, directed_dst, dst, alpha);
+        return;
+      }
+    }
+#endif
     // TODO(erg): Do we want to skip this if no alpha?
     surface->RenderToScreenAsObject(go, src, dst, alpha);
   }

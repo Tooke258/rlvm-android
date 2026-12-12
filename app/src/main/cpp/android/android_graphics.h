@@ -123,6 +123,9 @@ class AndroidSurface : public Surface {
   void RenderToScreen(const Rect& src,
                       const Rect& dst,
                       const int opacity[4]) const override;
+  void RenderMirroredObject(const Rect& src, const Rect& dst,
+                            const Rect& clip, int alpha) const;
+
   void RenderToScreenAsObject(const GraphicsObject& rp,
                               const Rect& src,
                               const Rect& dst,
