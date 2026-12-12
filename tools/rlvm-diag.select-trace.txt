@@ -13,8 +13,8 @@
 #
 # 用法：
 #   adb push tools/rlvm-diag.select-trace.txt \
-#     /sdcard/Android/data/org.rlvm.android/files/rlvm-diag.txt
-#   adb shell am force-stop org.rlvm.android
+#     /sdcard/Android/data/org.rlvm.android.test/files/rlvm-diag.txt
+#   adb shell am force-stop org.rlvm.android.test
 #   启动 → 进到"开头有选项"的那个场景 → 看选项有没有出现
 #   adb logcat -d | grep 'select'
 

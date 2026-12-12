@@ -6,8 +6,8 @@
 #   kidoku_unlock_all       → 既读场景（文本已读率，统计器那一项）
 #
 # 用法：
-#   adb push tools/rlvm-diag.perfect.txt /sdcard/Android/data/org.rlvm.android/files/rlvm-diag.txt
-#   adb shell am force-stop org.rlvm.android   # diag 只在引擎启动时读一次
+#   adb push tools/rlvm-diag.perfect.txt /sdcard/Android/data/org.rlvm.android.test/files/rlvm-diag.txt
+#   adb shell am force-stop org.rlvm.android.test   # diag 只在引擎启动时读一次
 #   （启动 App → 引擎起来后立刻把 global 拉下来留档）
 #
 # 日志里应有：

@@ -1,0 +1,1 @@
+{"date":"2026-12-12","content":"Debug 使用 org.rlvm.android.test，桌面名 RLVM Test，保留 JNI 命名空间和 Release 身份。存档 HOME 来自各包 getExternalFilesDir，未复制存档。更新调试命令并移除场景导出的正式版路径回退。离线 assembleDebug、processReleaseMainManifest 通过。aapt2 验证测试包 0.3.1-test 和原包 0.3.1 身份不同，apksigner verify 通过。未安装，未连接设备。","type":"verification"}

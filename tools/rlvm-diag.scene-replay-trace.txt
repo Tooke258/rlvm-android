@@ -12,8 +12,8 @@
 #
 # 用法：
 #   adb push tools/rlvm-diag.scene-replay-trace.txt \
-#     /sdcard/Android/data/org.rlvm.android/files/rlvm-diag.txt
-#   adb shell am force-stop org.rlvm.android   # diag 只在引擎启动时读一次
+#     /sdcard/Android/data/org.rlvm.android.test/files/rlvm-diag.txt
+#   adb shell am force-stop org.rlvm.android.test   # diag 只在引擎启动时读一次
 # 然后进相册 → Scene → 点一个条目，再 `tail rlvm-log.txt`。
 
 op_trace=farcall,rtl,gosub,goto

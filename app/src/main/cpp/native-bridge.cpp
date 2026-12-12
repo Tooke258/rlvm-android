@@ -1648,11 +1648,9 @@ void RunEngineOn(System& system,
     std::streambuf* old_cout_buf = nullptr;
     if (dump_all) {
       const char* home = getenv("HOME");
-      const std::string dir =
-          home ? std::string(home) : std::string("/sdcard/Android/data/org.rlvm.android/files");
-      const std::string path = dir + "/rlvm-scenes.txt";
-      scene_file.open(path.c_str(), std::ios::out | std::ios::trunc);
-      if (scene_file) {
+      const std::string path = home && *home ? std::string(home) + "/rlvm-scenes.txt" : "";
+      if (!path.empty()) scene_file.open(path.c_str(), std::ios::out | std::ios::trunc);
+      if (scene_file.is_open()) {
         old_cout_buf = std::cout.rdbuf(scene_file.rdbuf());
         __android_log_print(ANDROID_LOG_INFO, kLogTag, "dump_scenes=all -> %s",
                             path.c_str());

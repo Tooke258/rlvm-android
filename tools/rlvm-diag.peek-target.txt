@@ -7,8 +7,8 @@
 #
 # 用法：
 #   adb push tools/rlvm-diag.peek-target.txt \
-#     /sdcard/Android/data/org.rlvm.android/files/rlvm-diag.txt
-#   adb shell am force-stop org.rlvm.android
+#     /sdcard/Android/data/org.rlvm.android.test/files/rlvm-diag.txt
+#   adb shell am force-stop org.rlvm.android.test
 #   进小游戏、让它投几球（回传一次更好）→
 #   adb logcat -d | grep '\[pt00\] peek'
 

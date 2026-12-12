@@ -1,5 +1,7 @@
 # 真机测试回路
 
+下列命令针对独立的 Debug 包 `RLVM Test`（`org.rlvm.android.test`）。安装后首次运行需重新授权游戏目录。可以选用正式版的同一游戏资源目录，测试存档保存在 `/sdcard/Android/data/org.rlvm.android.test/files/.rlvm/`。请保留原应用及其数据。
+
 > 建立于 2026-09-19。这是本项目的验证基线——所有功能改动都应能通过这套流程验证。
 
 ## 1. 测试设备
@@ -46,8 +48,8 @@ Set-Location $repo; & .\gradlew.bat assembleDebug --no-daemon
 
 # 4) 清日志 → 启动 → 读取
 & $adb -s $s logcat -c
-& $adb -s $s shell am force-stop org.rlvm.android
-& $adb -s $s shell am start -n org.rlvm.android/.MainActivity
+& $adb -s $s shell am force-stop org.rlvm.android.test
+& $adb -s $s shell am start -n org.rlvm.android.test/org.rlvm.android.MainActivity
 Start-Sleep -Seconds 7
 & $adb -s $s logcat -d -s rlvm-native:V '*:S'
 & $adb -s $s logcat -d -s AndroidRuntime:E libc:F     # 崩溃检查
@@ -67,7 +69,7 @@ Start-Sleep -Seconds 7
 模板见 `tools/rlvm-diag.sample.txt`：
 
 ```powershell
-& $adb -s $s push build\rlvm-diag.txt /sdcard/Android/data/org.rlvm.android/files/rlvm-diag.txt
+& $adb -s $s push build\rlvm-diag.txt /sdcard/Android/data/org.rlvm.android.test/files/rlvm-diag.txt
 ```
 
 支持的键（详见模板文件）：
@@ -105,7 +107,7 @@ Start-Sleep -Seconds 7
 | Gameexe | `rlvm-release-0.14/test/Gameexe_data/Gameexe.ini`（601 B） | `<应用外部目录>/probe/Gameexe.ini` |
 | SEEN 归档 | `rlvm-release-0.14/test/Module_Mem_SEEN/cpyrng_0.TXT`（80,573 B） | `<应用外部目录>/probe/Seen.txt` |
 
-应用外部目录是 `/sdcard/Android/data/org.rlvm.android/files/probe/`：
+应用外部目录是 `/sdcard/Android/data/org.rlvm.android.test/files/probe/`：
 
 - 应用可读写且**不需要任何存储权限**（即便是 Android 11+ 的分区存储限制也不影响应用自己的目录）；
 - `adb push` 可以直接写入；
@@ -115,9 +117,9 @@ Start-Sleep -Seconds 7
 
 ```powershell
 $fx="$repo\rlvm-release-0.14\test"
-& $adb -s $s shell mkdir -p /sdcard/Android/data/org.rlvm.android/files/probe
-& $adb -s $s push "$fx\Gameexe_data\Gameexe.ini" /sdcard/Android/data/org.rlvm.android/files/probe/Gameexe.ini
-& $adb -s $s push "$fx\Module_Mem_SEEN\cpyrng_0.TXT" /sdcard/Android/data/org.rlvm.android/files/probe/Seen.txt
+& $adb -s $s shell mkdir -p /sdcard/Android/data/org.rlvm.android.test/files/probe
+& $adb -s $s push "$fx\Gameexe_data\Gameexe.ini" /sdcard/Android/data/org.rlvm.android.test/files/probe/Gameexe.ini
+& $adb -s $s push "$fx\Module_Mem_SEEN\cpyrng_0.TXT" /sdcard/Android/data/org.rlvm.android.test/files/probe/Seen.txt
 ```
 
 ### 关于 SEEN 夹具的一个坑
@@ -147,7 +149,7 @@ SAF 的目录授权**必须由用户在系统选择器中完成一次**，无法
 
 # 2) 安装启动，然后在设备上点「选择游戏目录」并选 Downloads/rlvm-probe
 & $adb -s $s install -r "$repo\app\build\outputs\apk\debug\app-debug.apk"
-& $adb -s $s shell am start -n org.rlvm.android/.MainActivity
+& $adb -s $s shell am start -n org.rlvm.android.test/org.rlvm.android.MainActivity
 
 # 3) 读取结果（应用会自动跑一次）
 & $adb -s $s logcat -d -s rlvm-native:V '*:S'

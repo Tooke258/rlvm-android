@@ -129,6 +129,8 @@ $env:BOOST_SOURCE_DIR = "<Boost 源码树>"
 .\gradlew.bat assembleRelease   # 发布包（只有 arm64-v8a 与 armeabi-v7a）
 ```
 
+Debug 生成独立的 **RLVM Test**（`org.rlvm.android.test`），可与正式版并存。首次启动需重新选择游戏目录。测试存档和设置位于 `/sdcard/Android/data/org.rlvm.android.test/files/.rlvm/`，不会自动复制原应用进度。请保留原应用及其数据。
+
 发布签名：把 keystore 放在仓库根目录，并创建 `keystore.properties`：
 
 ```properties

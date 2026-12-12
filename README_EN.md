@@ -150,6 +150,8 @@ $env:BOOST_SOURCE_DIR = "<path-to-boost>"
 
 Build:
 
+Debug builds install **RLVM Test** (`org.rlvm.android.test`) alongside the release app. Select the game folder again on first launch. Test saves and settings live under `/sdcard/Android/data/org.rlvm.android.test/files/.rlvm/`. Existing progress stays with the original app.
+
 ```powershell
 .\gradlew.bat assembleDebug     # debug (also includes x86_64 for emulators)
 .\gradlew.bat assembleRelease   # release (arm64-v8a and armeabi-v7a only)

@@ -1,7 +1,7 @@
 # RLVM Android 诊断开关（设备侧，不需要重新构建 APK）
 #
 # 用法：把本文件改名成 rlvm-diag.txt 后 push 到应用的外部文件目录：
-#   adb push tools/rlvm-diag.sample.txt /sdcard/Android/data/org.rlvm.android/files/rlvm-diag.txt
+#   adb push tools/rlvm-diag.sample.txt /sdcard/Android/data/org.rlvm.android.test/files/rlvm-diag.txt
 # 然后点「运行 SAF 引擎」。文件不存在时全部取缺省值（即正常行为）。
 #
 # 格式：每行 key=value，'#' 开头为注释。

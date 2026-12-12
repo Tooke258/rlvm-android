@@ -5,7 +5,7 @@
 #
 # 步骤：
 #   1) adb push tools/rlvm-diag.ui-tree.txt <...>/files/rlvm-diag.txt
-#   2) am force-stop org.rlvm.android，重开，进小游戏、呼出暂停菜单
+#   2) am force-stop org.rlvm.android.test，重开，进小游戏、呼出暂停菜单
 #   3) 面板 →「导出渲染树」；引擎线程会把整棵树写进应用日志 rlvm-log.txt
 #   4) 面板 →「日志」可直接看；PC 侧 adb pull .../files/rlvm-log.txt
 #

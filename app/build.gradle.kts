@@ -69,6 +69,9 @@ android {
 
     buildTypes {
         debug {
+            // 独立安装和存档，保持 Kotlin / JNI 类名不变。
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-test"
             isMinifyEnabled = false
             // debug 额外编入 x86_64：本机模拟器是 x86_64 平台，而我们唯一的
             // Android 运行环境就是模拟器。发布构建（release）不含它，仍然只有
