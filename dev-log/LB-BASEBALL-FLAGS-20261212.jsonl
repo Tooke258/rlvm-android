@@ -1,0 +1,1 @@
+{"date":"2026-12-12","type":"verification","content":"脚本确有两处 intG 写入。保留默认开关，仅当 LB 或 LBEX 且小游戏与预设均开启时允许启动和 DLL 入口写入。离线 assembleDebug 通过，MSVC 棒球配置、GAN 帧偏移与计时、逻辑时钟、镜像渲染、PT00 重置和 x87 共七组测试通过，未使用 ADB。"}

@@ -47,6 +47,7 @@
 #include "android/jni_saf_backend.h"
 #include "android/log_redirect.h"
 #include "android/logic_clock.h"
+#include "android/baseball_options.h"
 #include "android/game_clock.h"
 #include "android/mov_probe.h"
 #include "android/mov_player.h"
@@ -1580,7 +1581,6 @@ void RunEngineOn(System& system,
   g_objbtn_group = 2;
   pt00emu::SetTraceCtx(diag.pt00_trace_ctx);
   pt00emu::SetTick31(diag.pt00_tick31);
-  pt00emu::SetIntgHack(diag.pt00_intg_hack);
   pt00emu::SetVerbose(diag.pt00_verbose);
   SetLbVerbose(diag.pt00_verbose);
   /* max_lines = -1：只进环形缓冲，步数上限时才整环转储（避免每帧几十条刷屏）。 */
@@ -1674,11 +1674,13 @@ void RunEngineOn(System& system,
   AddAllModules(machine);
   // 上游没有的模块族 2:87（LB 小游戏的「设子对象状态」），由平台层补上。
   machine.AttachModule(new LbObjExtModule());
-  // 试验：小游戏相位标志。脚本 `SEEN7110:0087/0154` 读 `intG[1900]/[1901]` 决定
-  // 要不要进入「可操作阶段」，而全库没人写它们（整段 trace 零次写入、DLL 也只碰
-  // ctx+0x14）——推断这是**原引擎在小游戏周围做的胶水**，RLVM 的 LB_SkipBaseball
-  // hack 把它整段绕过了。脚本在第 87 行就检查，所以必须**引擎启动时**置位。
-  if (diag.lb_minigame) {
+  const std::string baseball_disk = gameexe("DISKMARK").ToString("");
+  const auto baseball = rlvm_android::BaseballOptionsFor(
+      baseball_disk, diag.lb_minigame, diag.pt00_intg_hack);
+  // SEEN515 and SEEN517 can set these flags themselves. The compatibility
+  // override must agree at startup and at the first PT00 call.
+  pt00emu::SetIntgHack(baseball.seed_flags);
+  if (baseball.seed_flags) {
     machine.SetIntValue(
         libreallive::IntMemRef(libreallive::INTG_LOCATION, 1900), 1);
     machine.SetIntValue(
@@ -1690,11 +1692,9 @@ void RunEngineOn(System& system,
   // lb_minigame=1 且本作是 LB/LBEX 时，不注册那个「直接 ReturnFromFarcall
   // 跳过棒球小游戏」的 line action（上游 game_hacks.cc:65），让小游戏真跑。
   LittleBustersPT00DLL::SetCallLogging(diag.pt00_verbose);
-  bool skip_game_hacks = false;
   if (diag.lb_minigame) {
-    const std::string diskmark = gameexe("DISKMARK").ToString("");
-    skip_game_hacks = (diskmark == "LB.ENV" || diskmark == "LB_EX.ENV");
-    if (skip_game_hacks) {
+    const auto& diskmark = baseball_disk;
+    if (baseball.enabled) {
       __android_log_print(ANDROID_LOG_INFO, kLogTag,
                           "lb_minigame=1: baseball skip hack disabled (%s)",
                           diskmark.c_str());
@@ -1705,7 +1705,7 @@ void RunEngineOn(System& system,
                 "\" 不是 LB/LBEX，游戏 hack 照常注册\n";
     }
   }
-  if (!skip_game_hacks) AddGameHacks(machine);
+  if (!baseball.enabled) AddGameHacks(machine);
   __android_log_print(ANDROID_LOG_INFO, kLogTag, "step: machine ready");
   LogMemory("machine ready");
   // 与上游 RLVMInstance 一致：遇到指令异常时跳过该指令继续执行，
