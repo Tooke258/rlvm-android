@@ -56,7 +56,10 @@ class GraphicsObjectData {
 
   void set_owned_by(GraphicsObject& godata) { owned_by_ = &godata; }
 
-  void set_is_currently_playing(bool in) { currently_playing_ = in; }
+  void set_is_currently_playing(bool in) {
+    currently_playing_ = in;
+    if (in) animation_finished_ = false;
+  }
   bool is_currently_playing() const { return currently_playing_; }
 
   // Returns when an animation has completed. (This only returns true when
@@ -90,6 +93,8 @@ class GraphicsObjectData {
   virtual Rect DstRect(const GraphicsObject& go, const GraphicsObject* parent);
 
  protected:
+  bool loops_animation() const { return after_animation_ == AFTER_LOOP; }
+
   // Function called after animation ends when this object has been
   // set up to loop. Default implementation does nothing.
   virtual void LoopAnimation();

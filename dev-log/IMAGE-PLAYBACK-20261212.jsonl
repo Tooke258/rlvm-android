@@ -1,0 +1,1 @@
+{"date":"2026-12-12","content":"图片动画按时间差直接推进，AFTER_CLEAR 调用后立即返回，复制保留完成标记。MSVC 宿主桩验证边界、完成、复制、重播、长间隔循环、清除次数、时钟回绕。assembleDebug 成功。补充上游 GTest，未运行整套。","type":"verification"}

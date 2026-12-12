@@ -313,6 +313,27 @@ TEST_F(GraphicsObjectTest, objFgFreeAll) {
   EXPECT_TRUE(system.graphics().GetObject(1, 18).has_object_data());
 }
 
+TEST_F(GraphicsObjectTest, AnimationCompletionSurvivesCopyButNotReplay) {
+  GraphicsObjectOfFile image(system, FILE_NAME);
+  image.PlaySet(1);
+  image.Execute(rlmachine);
+  ASSERT_TRUE(image.animation_finished());
+  std::unique_ptr<GraphicsObjectData> copy(image.Clone());
+  EXPECT_TRUE(copy->animation_finished());
+  copy->PlaySet(1);
+  EXPECT_FALSE(copy->animation_finished());
+  EXPECT_TRUE(image.animation_finished());
+}
+
+TEST_F(GraphicsObjectTest, ClearAfterAnimationReleasesOwnerData) {
+  GraphicsObject obj;
+  obj.SetObjectData(new GraphicsObjectOfFile(system, FILE_NAME));
+  obj.GetObjectData().set_after_action(GraphicsObjectData::AFTER_CLEAR);
+  obj.GetObjectData().PlaySet(1);
+  obj.Execute(rlmachine);
+  EXPECT_FALSE(obj.has_object_data());
+}
+
 TEST_F(GraphicsObjectTest, DisplayFinishesHiddenWithoutFade) {
   rlmachine.AttachModule(new ObjFgModule);
   GraphicsObject& obj = system.graphics().GetObject(0, 18);

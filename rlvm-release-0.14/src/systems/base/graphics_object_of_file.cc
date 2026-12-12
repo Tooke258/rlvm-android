@@ -116,22 +116,33 @@ GraphicsObjectData* GraphicsObjectOfFile::Clone() const {
 // -----------------------------------------------------------------------
 
 void GraphicsObjectOfFile::Execute(RLMachine& machine) {
-  if (is_currently_playing()) {
-    unsigned int current_time = system_.event().GetTicks();
-    unsigned int time_since_last_frame_change =
-        current_time - time_at_last_frame_change_;
+  if (!is_currently_playing()) return;
 
-    while (time_since_last_frame_change > frame_time_) {
-      current_frame_++;
-      if (current_frame_ == surface_->GetNumPatterns()) {
-        current_frame_--;
-        EndAnimation();
-      }
+  const unsigned int now = system_.event().GetTicks();
+  const unsigned int elapsed = now - time_at_last_frame_change_;
+  // Old saves may contain a zero duration. Use the same fallback as PlaySet.
+  const unsigned int period = frame_time_ ? frame_time_ : 10u;
+  const unsigned int steps = elapsed / period;
+  if (!steps) return;
 
-      time_at_last_frame_change_ += frame_time_;
-      time_since_last_frame_change = current_time - time_at_last_frame_change_;
-      system_.graphics().MarkScreenAsDirty(GUT_DISPLAY_OBJ);
-    }
+  const int count = surface_->GetNumPatterns();
+  time_at_last_frame_change_ += steps * period;
+  system_.graphics().MarkScreenAsDirty(GUT_DISPLAY_OBJ);
+  if (count <= 0) {
+    set_is_currently_playing(false);
+    return;
+  }
+
+  const auto next = static_cast<unsigned long long>(current_frame_) + steps;
+  if (loops_animation()) {
+    current_frame_ = static_cast<int>(next % count);
+  } else if (next >= static_cast<unsigned int>(count)) {
+    current_frame_ = count - 1;
+    // AFTER_CLEAR can destroy this object. Never touch it after EndAnimation.
+    EndAnimation();
+    return;
+  } else {
+    current_frame_ = static_cast<int>(next);
   }
 }
 
