@@ -487,6 +487,7 @@ target_compile_options(rlvm PRIVATE
 # 只给这几个热文件开 -O2，其余保持 -O0 的可调试性。
 if (NOT MSVC)
   set_source_files_properties(
+      "${CMAKE_CURRENT_SOURCE_DIR}/pt00_emu_bridge.cpp"          # intD 同步与差异比较
       "${CMAKE_CURRENT_SOURCE_DIR}/android/android_graphics.cpp"  # CPU 合成/贴图
       "${CMAKE_CURRENT_SOURCE_DIR}/android/android_system.cpp"    # 每帧刷新/事件循环
       "${CMAKE_CURRENT_SOURCE_DIR}/android/font_engine.cpp"       # 字形光栅化

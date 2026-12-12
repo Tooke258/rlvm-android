@@ -1,11 +1,14 @@
 #include "pt00_emu_bridge.h"
 
+#include <algorithm>
+#include <chrono>
 #include <iostream>
 #include <sstream>
 #include <string>
 #include <vector>
 
 #include "libreallive/intmemref.h"
+#include "machine/memory.h"
 #include "machine/rlmachine.h"
 #include "systems/base/graphics_system.h"
 #include "systems/base/system.h"
@@ -252,9 +255,21 @@ bool CallDLL(RLMachine& machine, int func, int a1, int a2, int a3, int a4) {
     std::cerr << "[pt00] CallDLL func=" << func << " a=(" << a1 << "," << a2
               << "," << a3 << "," << a4 << ")" << std::endl;
   }
+  // Report costs over the same interval as the histogram. A script update
+  // can issue far more than 35 calls, so track actual func 31 calls too.
+  using Clock = std::chrono::steady_clock;
+  static Clock::duration sync_time{}, guest_time{};
+  static int last_tick = 0, calls = 0;
   auto DumpFuncHistogram = [&]() {
     std::ostringstream os;
-    os << "[pt00] func histogram:";
+    os << "[pt00] cost calls=" << calls
+       << " ticks31=" << g_func_counts[31] - last_tick
+       << " guest_us=" << std::chrono::duration_cast<std::chrono::microseconds>(guest_time).count()
+       << " sync_us=" << std::chrono::duration_cast<std::chrono::microseconds>(sync_time).count()
+       << "\n[pt00] func histogram:";
+    sync_time = guest_time = Clock::duration::zero();
+    last_tick = g_func_counts[31];
+    calls = 0;
     for (int i = 0; i < 4096; ++i)
       if (g_func_counts[i] > 0) os << " " << i << "x" << g_func_counts[i];
     std::cerr << os.str() << std::endl;
@@ -425,7 +440,13 @@ bool CallDLL(RLMachine& machine, int func, int a1, int a2, int a3, int a4) {
   // func 直方图：默认只在需要时打（见 g_verbose）。
   if (g_verbose && call_count % 2000 == 0) DumpFuncHistogram();
   // 跑完再把改动写回引擎（只写真正变了的槽，省点 SetIntValue 的开销）。
-  for (int i = 0; i < kIntDCount; ++i) g_intd[i] = GetD(machine, i);
+  const auto sync_start = Clock::now();
+  // Full-width intD reads map directly to LocalMemory. Never write the
+  // bank directly: SetD records the original values for savepoints.
+  static_assert(kIntDCount <= SIZE_OF_MEM_BANK, "PT00 bank exceeds intD");
+  const int* bank = machine.memory().local().intD;
+  const bool inject = g_pin_n || g_bias_n;
+  if (inject) std::copy_n(bank, kIntDCount, g_intd.data());
   // diag intd_pin=<slot>=<value>[,…]：把指定 intD 槽**钉住**后再喂给模拟器。
   // 用途（2026-10-07）：把棒角 intD[624] 钉到 PC 触球时的值（2635/2785），
   // 用来分开"触球相位"与"参数/轴向映射"两种可能——
@@ -442,9 +463,11 @@ bool CallDLL(RLMachine& machine, int func, int a1, int a2, int a3, int a4) {
     if (g_bias_slot[i] >= 0 && g_bias_slot[i] < kIntDCount)
       g_intd[g_bias_slot[i]] += g_bias_delta[i];
   }
-  pt00_emu_set_intd(g_intd.data(), kIntDCount);
+  const int* input = inject ? g_intd.data() : bank;
+  pt00_emu_set_intd(input, kIntDCount);
   int cam_before[5];
-  for (int i = 0; i < 5; ++i) cam_before[i] = g_intd[1900 + i];
+  for (int i = 0; i < 5; ++i) cam_before[i] = input[1900 + i];
+  const auto guest_start = Clock::now();
   // 试验（可用 pt00_tick31=1 开关 A/B）：原引擎每帧替脚本驱动 DLL 一次
   // 「每帧主推进」。脚本这段循环里从不调 31，但 PC 上抓到的真实帧形态里
   // 71×22 之后就是 31 —— 判定帧首用 `72(0)`（每帧第一个 AI 调用）标记。
@@ -477,11 +500,12 @@ bool CallDLL(RLMachine& machine, int func, int a1, int a2, int a3, int a4) {
       std::cerr << std::endl;
     }
   }
+  const auto guest_end = Clock::now();
   pt00_emu_get_intd(g_intd.data(), kIntDCount);
   // 相机回写取证：脚本的 intD[1900..1904] 全靠 CallDLL(func=12) 写；
   // 这里分别报告「执行器里变了没有」与「写回脚本数组了没有」，把两种失败分开：
   //   emu 变了但脚本没变 → 兼容层的同步问题；emu 也没变 → DLL 本身没写（要看输入）。
-  {
+  if (g_verbose) {
     static const int kCamFirst = 1900, kCamLast = 1904;
     bool emu_changed = false, script_changed = false;
     for (int i = kCamFirst; i <= kCamLast; ++i) {
@@ -499,9 +523,12 @@ bool CallDLL(RLMachine& machine, int func, int a1, int a2, int a3, int a4) {
   for (int i = 0; i < kIntDCount; ++i) {
     // 被 intd_pin / intd_bias 改过的槽**不写回**：否则偏置会泄漏进脚本，
     // 脚本下一帧再从错的值继续推进（例如棒角 [624] 会逐帧漂移）。
-    if (IsIntdSlotInjected(i)) continue;
-    if (g_intd[i] != GetD(machine, i)) SetD(machine, i, g_intd[i]);
+    if (g_intd[i] != bank[i] && !(inject && IsIntdSlotInjected(i)))
+      SetD(machine, i, g_intd[i]);
   }
+  ++calls;
+  guest_time += guest_end - guest_start;
+  sync_time += (guest_start - sync_start) + (Clock::now() - guest_end);
   return true;
 }
 
