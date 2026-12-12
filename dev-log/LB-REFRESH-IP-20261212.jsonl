@@ -1,0 +1,1 @@
+{"content":"静态核对普通 RLOp、ChildObjAdapter 与 SpecialCase 分发路径，消除 refresh_wait_frame 的二次前进，17ms 等待改为无符号差值，删除未注册的旧音效占位。LBEX 627 处调用后有 622 个已读标记、1 个行标、4 条操作。assembleDebug 通过，未真机复测。","date":"2026-12-12","type":"verification"}

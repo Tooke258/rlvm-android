@@ -1161,24 +1161,25 @@ const unsigned int kRefreshWaitFrameMs = 17;  // ~59fps，刻意略慢于计数�
 
 class RefreshWaitLongOp : public LongOperation {
  public:
-  explicit RefreshWaitLongOp(unsigned int until) : until_(until) {}
+  explicit RefreshWaitLongOp(unsigned int start) : start_(start) {}
 
   bool operator()(RLMachine& machine) override {
     const unsigned int now = machine.system().event().GetTicks();
-    if (now < until_) return false;
+    if (now - start_ < kRefreshWaitFrameMs) return false;
     machine.system().graphics().ForceRefresh();
     return true;
   }
 
  private:
-  unsigned int until_;
+  unsigned int start_;
 };
 
 struct RefreshWaitOp : public RLOp_Void_Void {
   void operator()(RLMachine& machine) override {
     const unsigned int now = machine.system().event().GetTicks();
-    machine.PushLongOperation(new RefreshWaitLongOp(now + kRefreshWaitFrameMs));
-    machine.AdvanceInstructionPointer();
+    // Normal opcode dispatch advances the underlying script exactly once,
+    // even with a long operation on top of the call stack.
+    machine.PushLongOperation(new RefreshWaitLongOp(now));
   }
 };
 
@@ -1265,13 +1266,8 @@ class LbIgnoreRawArgs : public RLOp_SpecialCase {
   void ParseParameters(const std::vector<std::string>&,
                        libreallive::ExpressionPiecesVector&) override {}
 
-  // **必须覆写 `Dispatch`**：有些 op（如 ChildObjFg 的 `2:81:1058`）不走
-  // `RLOp_SpecialCase::DispatchFunction`，而走 `module_obj.cc` 的
-  // `handler->Dispatch(machine, ...)`；基类 `Dispatch` 直接
-  // `throw Exception("Tried to call empty RLOp_SpecialCase::Dispatch().")`
-  // —— 真机日志 `(SEEN7340)(Line 110)[lb_child_obj_1058]: Tried to call empty …`
-  // 就是它：每帧抛异常 + 每帧一行日志，而这个 op 的效果从未落地。
-  // 这里做成真正的静默 no-op（与"忽略"同义，但不再每帧报错）。
+  // A mapped adapter advances the IP after Dispatch. Only the standalone
+  // special-case entry point below owns its instruction pointer.
   void Dispatch(RLMachine& machine,
                 const libreallive::ExpressionPiecesVector&) override {
     static std::set<int> logged;
@@ -1280,7 +1276,6 @@ class LbIgnoreRawArgs : public RLOp_SpecialCase {
       std::cout << "[lb-ext] " << label_ << " (module 1:" << module_number_
                 << " op " << opcode_ << ") ignored (via Dispatch)" << std::endl;
     }
-    machine.AdvanceInstructionPointer();
   }
   void operator()(RLMachine& machine,
                   const libreallive::CommandElement& f) override {
@@ -1298,33 +1293,6 @@ class LbIgnoreRawArgs : public RLOp_SpecialCase {
   int module_number_;
   int opcode_;
   const char* label_;
-};
-
-// 3 个 int 参数的占位实现（2:87:1002 的形状是「父对象, 子序号, 值」）。
-// ---------------------------------------------------------------------------
-// Pcm(1:21) 1000：**按名字把音效预载进槽位**
-//
-// LBEX 的小游戏一进场景就调 36 次 `op<1:21:1000>(槽位, "PT_xxx")`，名字是
-// `WAV/` 下的 Ogg 音效（PT_BOUND01=弹地、PT_BAT01=球棒、PT_HIT00=击中、
-// PT_CUTIN00=切入…；槽位 1..36，缺 10/26）。RLVM 的 `wavPlay` 只接受**文件名**
-// （播放时按需加载），所以这里不必真的预载，只要把映射记下来：既消掉
-// 「Undefined opcode」噪声，也为「万一以后按槽位播放」留一张表。
-std::map<int, std::string>& LbWavSlotTable() {
-  static std::map<int, std::string> table;
-  return table;
-}
-
-struct LbWavLoadByName : public RLOp_Void_2<IntConstant_T, StrConstant_T> {
-  void operator()(RLMachine& machine, int slot, std::string name) {
-    LbWavSlotTable()[slot] = name;
-    static bool logged = false;
-    if (!logged) {
-      logged = true;
-      std::cout << "[lb-ext] Pcm(1:21):1000 按名预载音效，槽位表已建立（示例 "
-                << slot << " = " << name << "）" << std::endl;
-    }
-    machine.AdvanceInstructionPointer();
-  }
 };
 
 // ChildObjAdapter consumes the parent index and advances the IP. The
@@ -1408,7 +1376,6 @@ struct ObjBtnSelect : public RLOp_Store_Void {
           }
         }
       }
-
     }
     if (g_lb_verbose) Trace(machine, g, pos, b1, b2, hit);
     return hit;
@@ -1566,7 +1533,7 @@ class AndroidRLMachine : public RLMachine {
                         new LbIgnoreRawArgs(12, 1103, "Syscom1103"));
     } else if (module != nullptr && module->module_type() == 1 &&
                module->module_number() == 21) {
-      // Pcm：小游戏按名预载音效（WAV/PT_*.ogg），见 LbWavLoadByName 注释。
+      // Pcm：按名预载暂不支持，播放时按需加载。
       // 用容错占位：LBEX 里同号 opcode 的参数形状不唯一（吃过一次崩），
       // 一律「不解析参数 + 自己推进 IP」，和 Mem201/Sys151/152 同一条路。
       module->AddOpcode(1000, 0, "lb_wav_load_by_name",
