@@ -7,7 +7,7 @@
 //
 // 线程模型：解码在**后台线程**（含解码器、解复用状态、帧队列）；引擎线程只调用
 // Play/Stop/CompositeInto/playing，靠 mutex + 条件变量交接，解码线程最多领先
-// kMaxQueued 帧（这就是影片的节流/最简音画同步）。
+// kMaxQueued 张 RGBA 帧。压缩视频另设有界预读队列，按电影通道混音进度显示。
 
 #ifndef RLVM_APP_SRC_MAIN_CPP_ANDROID_MOV_PLAYER_H_
 #define RLVM_APP_SRC_MAIN_CPP_ANDROID_MOV_PLAYER_H_

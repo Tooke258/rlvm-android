@@ -112,36 +112,28 @@ struct Frame {
   long long pts_ms = 0;
 };
 
-/**
- * 影片音频源（v0.2.3 / M4）：把解码出来的 PCM 塞进环形缓冲，交给 AudioEngine
- * 当普通音源用（外面再套一层 ResamplingSource 把 44.1kHz 重采样到 48kHz）。
- *
- * 关键点：**在影片还没放完之前 ReadFrames 绝不返回 0**——AudioEngine 把「0 帧」
- * 当成音源结束，会让通道提前收摊。数据没跟上时用静音顶上（听感上是极短的空白，
- * 但时间轴不会错位）。
- */
+// 解码器和音频通道各持有一份引用，换源或启动失败时仍可安全收尾。
+struct MoviePcm {
+  FrameRing ring{kAudioSampleRate * 2};
+  std::atomic<bool> ended{false};
+};
+
 class MovieAudioSource : public AudioSource {
  public:
-  explicit MovieAudioSource(size_t capacity_frames) : ring_(capacity_frames) {}
-
-  // 影片解码线程调用：写入 PCM（16-bit、双声道）。
-  size_t Push(const int16_t* pcm, size_t frames) { return ring_.Write(pcm, frames); }
-  size_t Space() const { return ring_.Space(); }
-  void MarkEnded() { ended_.store(true); }
-  bool ended() const { return ended_.load(); }
+  explicit MovieAudioSource(std::shared_ptr<MoviePcm> pcm) : pcm_(std::move(pcm)) {}
 
   size_t ReadFrames(int16_t* out, size_t frames) override {
-    const size_t got = ring_.Read(out, frames);
-    if (got > 0) return got;
-    if (ended_.load()) return 0;  // 影片放完且缓冲排空：正常收尾
-    std::memset(out, 0, frames * kAudioChannels * sizeof(int16_t));
-    return frames;  // 还没数据：给静音，别让通道以为放完了
+    const bool ended = pcm_->ended.load();
+    const size_t got = pcm_->ring.Read(out, frames);
+    waiting_ = !ended && got == 0;
+    return got;
   }
+  bool WaitingForData() const override { return waiting_; }
   bool Rewind() override { return false; }
 
  private:
-  FrameRing ring_;
-  std::atomic<bool> ended_{false};
+  std::shared_ptr<MoviePcm> pcm_;
+  bool waiting_ = false;
 };
 
 }  // namespace
@@ -172,9 +164,10 @@ struct MovPlayer::Impl {
   int surface_w = 0, surface_h = 0;
 
   // ---- 影片音频（M4）----
-  // source 交给 AudioEngine 之后由它持有；解码线程用裸指针往环形缓冲推 PCM。
-  std::unique_ptr<MovieAudioSource> audio_source;
-  MovieAudioSource* audio_source_raw = nullptr;
+  std::shared_ptr<MoviePcm> audio_pcm;
+  MovieClock clock;
+  int pcm_rate = 0;
+  uint64_t pcm_frames = 0;
   std::atomic<bool> audio_started{false};
   std::atomic<bool> audio_failed{false};
   int audio_src_channels = 2;
@@ -186,7 +179,7 @@ struct MovPlayer::Impl {
   void StartAudioIfNeeded(int rate, int channels, int encoding);
   // 把一段 PCM（解码器输出）推给音频源；ring 满时等引擎线程消费。
   void PushPcm(const uint8_t* pcm, size_t bytes);
-  void PushLoop(MovieAudioSource* dst, const int16_t* pcm, size_t frames);
+  void PushLoop(FrameRing* dst, const int16_t* pcm, size_t frames);
 
   int QueueDepth() {
     std::lock_guard<std::mutex> lock(m);
@@ -250,8 +243,10 @@ bool MovPlayer::Play(const std::string& file_id, int x, int y, int w, int h,
   impl_->audio_started = false;
   impl_->audio_failed = false;
   impl_->audio_src_channels = 2;
-  impl_->audio_source.reset(new MovieAudioSource(kAudioSampleRate * 2));  // 2 秒
-  impl_->audio_source_raw = impl_->audio_source.get();
+  impl_->audio_pcm = std::make_shared<MoviePcm>();
+  impl_->clock = MovieClock{};
+  impl_->pcm_frames = 0;
+  impl_->pcm_rate = 0;
   impl_->decoded = 0;
   impl_->stop = false;
   impl_->finished = false;
@@ -273,8 +268,7 @@ void MovPlayer::Stop() {
   }
   // 音频通道要在解码线程停掉之后再关（源对象归 AudioEngine 所有）。
   AudioEngine::Instance().Stop(kMovieAudioChannel);
-  impl_->audio_source_raw = nullptr;
-  impl_->audio_source.reset();
+  impl_->audio_pcm.reset();
   impl_->audio_started = false;
   std::lock_guard<std::mutex> lock(impl_->m);
   impl_->alive = false;
@@ -301,7 +295,9 @@ void MovPlayer::CompositeInto(Surface& dst) {
       impl_->clock_start_ms = SteadyMs();  // 影片时钟从「第一帧可用」起算
     }
     if (impl_->clock_start_ms == 0) return;
-    const long long now = SteadyMs() - impl_->clock_start_ms;
+    const long long now = impl_->clock.Now(
+        SteadyMs() - impl_->clock_start_ms,
+        AudioEngine::Instance().MovieFramesMixed(), kAudioSampleRate);
     // 放完后的收尾：影片已经结束、队列也空了、最后一帧也展示过了 → 收起画面，
     // 让屏幕回到游戏。不收的话最后一帧会一直贴在帧缓冲上（看起来像"卡住"）。
     if (impl_->finished.load() && impl_->queue.empty() &&
@@ -358,10 +354,8 @@ void MovPlayer::Impl::StartAudioIfNeeded(int rate, int channels, int encoding) {
     audio_failed = true;
     return;
   }
-  std::unique_ptr<MovieAudioSource> src = std::move(audio_source);
-  if (src == nullptr) return;
   audio_src_channels = channels;
-  audio_started = true;
+  pcm_rate = rate;
   // AudioEngine 是**懒启动**的（游戏放第一段声音时才开 AAudio 流），影片可能比
   // 它更早出声，所以这里要自己保证引擎起来了，否则通道根本不存在（Play 直接返回）。
   AudioEngine& engine = AudioEngine::Instance();
@@ -373,6 +367,12 @@ void MovPlayer::Impl::StartAudioIfNeeded(int rate, int channels, int encoding) {
     return;
   }
   // 用现成的 ResamplingSource 把影片的取样率转到引擎的 48kHz（BGM 也是这条路）。
+  auto src = std::make_unique<MovieAudioSource>(audio_pcm);
+  {
+    std::lock_guard<std::mutex> lock(m);
+    clock.StartAudio(engine.MovieFramesMixed());
+  }
+  audio_started = true;
   auto source = std::unique_ptr<AudioSource>(
       new ResamplingSource(std::move(src), rate, kAudioSampleRate));
   engine.Play(kMovieAudioChannel, std::move(source), false, 255);
@@ -381,11 +381,12 @@ void MovPlayer::Impl::StartAudioIfNeeded(int rate, int channels, int encoding) {
 }
 
 void MovPlayer::Impl::PushPcm(const uint8_t* pcm, size_t bytes) {
-  MovieAudioSource* dst = audio_source_raw;
-  if (dst == nullptr || pcm == nullptr || bytes < 2) return;
+  FrameRing* dst = &audio_pcm->ring;
+  if (!audio_started || pcm == nullptr || bytes < 2) return;
   const int16_t* in = reinterpret_cast<const int16_t*>(pcm);
   const size_t in_channels = static_cast<size_t>(audio_src_channels);
   const size_t frames = bytes / 2 / in_channels;
+  pcm_frames += frames;
   std::vector<int16_t> stereo;
   if (in_channels == 2) {
     PushLoop(dst, in, frames);
@@ -400,12 +401,12 @@ void MovPlayer::Impl::PushPcm(const uint8_t* pcm, size_t bytes) {
 }
 
 // 环形缓冲满时等音频引擎消费（解码线程自己不能一直空转）。
-void MovPlayer::Impl::PushLoop(MovieAudioSource* dst, const int16_t* pcm,
+void MovPlayer::Impl::PushLoop(FrameRing* dst, const int16_t* pcm,
                                size_t frames) {
   size_t off = 0;
   int guard = 0;
   while (off < frames && !stop.load()) {
-    const size_t put = dst->Push(pcm + off * kAudioChannels, frames - off);
+    const size_t put = dst->Write(pcm + off * kAudioChannels, frames - off);
     off += put;
     if (put == 0 && ++guard > 2000) break;  // 熔断：约 20 秒还没消费完
     if (put == 0) {
@@ -583,8 +584,8 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
   // ---- 音频（M4）-------------------------------------------------------
   // 与视频共用同一个解复用游标：音画天然对应到同一个文件位置。
   auto ensure_audio_codec = [&]() -> bool {
-    if (audio_codec != nullptr) return true;
     if (audio_failed.load()) return false;
+    if (audio_codec != nullptr) return true;
     // 先解析 MP2 帧头：Android 的音频解码器 configure 必须要 sample-rate /
     // channel-count，不给就会失败（现象是「一个解码器都建不起来」）。
     int rate = 0, channels = 0;
@@ -620,6 +621,7 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
     return false;
   };
 
+  bool audio_eos = false;
   auto drain_audio = [&]() {
     if (audio_codec == nullptr) return;
     for (int g = 0; g < 64 && !stop; ++g) {
@@ -646,6 +648,10 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
         PushPcm(buf + info.offset, static_cast<size_t>(info.size));
       }
       AMediaCodec_releaseOutputBuffer(audio_codec, (size_t)ob, false);
+      if (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) {
+        audio_eos = true;
+        break;
+      }
     }
   };
 
@@ -671,10 +677,35 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
     return off >= n;
   };
 
+  // OP00 开头第三个音频包在第 59 张图之后。只缓存压缩的访问单元，
+  // 让解复用继续取音频，避免被三张 RGBA 帧的显示队列阻塞。
+  std::deque<std::vector<uint8_t>> pending;
+  size_t pending_bytes = 0;
+  auto flush_video = [&](bool force) {
+    const uint64_t audio_us = pcm_rate ? pcm_frames * 1000000ULL / pcm_rate : 0;
+    while (!stop && !pending.empty()) {
+      if (max_ms > 0 && SteadyMs() - t0 >= max_ms) {
+        stop = true;
+        return;
+      }
+      if (!force && !audio_failed &&
+          NeedMovieAudio(rate_video.TimeUs(au_index), audio_us,
+                         pending.size(), pending_bytes)) break;
+      const auto& next = pending.front();
+      if (!feed(next.data(), next.size())) {
+        stop = true;
+        return;
+      }
+      pending_bytes -= next.size();
+      pending.pop_front();
+    }
+  };
+
   // ---- 主循环：PS 解复用 -----------------------
   while (!stop) {
     if (max_ms > 0 && SteadyMs() - t0 > max_ms) {
       __android_log_print(ANDROID_LOG_INFO, kTag, "mov: 到达 max_ms，停止");
+      stop = true;
       break;
     }
     if (!ensure(4)) {  // EOF
@@ -686,6 +717,7 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
         loop = false;
         break;
       }
+      flush_video(true);
       if (codec_started && !au.empty() && !feed(au.data(), au.size())) {
         stop = true;
         break;
@@ -736,7 +768,8 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
                                buf.begin() + end);
         }
         if (ensure_audio_codec()) {
-          feed_audio(buf.data() + q, end - q);
+          if (!feed_audio(buf.data() + q, end - q)) audio_failed = true;
+          flush_video(false);
         }
       }
       pos = end;
@@ -780,10 +813,9 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
               au_scan = i + 4;
               continue;
             }
-            if (!codec_started || !feed(au.data(), i)) {
-              stop = true;
-              break;
-            }
+            pending.emplace_back(au.begin(), au.begin() + i);
+            pending_bytes += i;
+            flush_video(false);
             au.erase(au.begin(), au.begin() + i);
             au_scan = 4;
           }
@@ -803,7 +835,31 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
     }
   }
 
+  // 音频收尾：把最后的 PCM 拉干净，再告诉音源「没有更多数据了」——
+  // 之后 MovieAudioSource 会在环形缓冲排空后正常收尾。
+  if (audio_codec != nullptr) {
+    const ssize_t ib = AMediaCodec_dequeueInputBuffer(audio_codec, 20000);
+    if (ib >= 0) {
+      AMediaCodec_queueInputBuffer(audio_codec, (size_t)ib, 0, 0, 0,
+                                   AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
+    }
+    for (int i = 0; i < 100 && !stop.load(); ++i) {
+      drain_audio();
+      if (audio_failed || audio_eos) break;
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    AMediaCodec_stop(audio_codec);
+    AMediaCodec_delete(audio_codec);
+    audio_codec = nullptr;
+  }
+  if (audio_fmt != nullptr) {
+    AMediaFormat_delete(audio_fmt);
+    audio_fmt = nullptr;
+  }
+  audio_pcm->ended = true;
+
   // ---- 收尾：把最后一段 AU 喂掉、发 EOS、把剩下的帧收干净 ----
+  flush_video(true);
   if (!stop.load() && codec_started && !au.empty()) {
     feed(au.data(), au.size());
   }
@@ -825,38 +881,21 @@ void MovPlayer::Impl::DecodeLoop(int fd) {
     AMediaCodec_delete(codec);
   }
   if (fmt != nullptr) AMediaFormat_delete(fmt);
-  // 音频收尾：把最后的 PCM 拉干净，再告诉音源「没有更多数据了」——
-  // 之后 MovieAudioSource 会在环形缓冲排空后正常收尾。
-  if (audio_codec != nullptr) {
-    const ssize_t ib = AMediaCodec_dequeueInputBuffer(audio_codec, 20000);
-    if (ib >= 0) {
-      AMediaCodec_queueInputBuffer(audio_codec, (size_t)ib, 0, 0, 0,
-                                   AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
-    }
-    for (int i = 0; i < 100 && !stop.load(); ++i) {
-      drain_audio();
-      if (audio_source_raw == nullptr) break;
-      std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    AMediaCodec_stop(audio_codec);
-    AMediaCodec_delete(audio_codec);
-    audio_codec = nullptr;
-  }
-  if (audio_fmt != nullptr) {
-    AMediaFormat_delete(audio_fmt);
-    audio_fmt = nullptr;
-  }
-  if (audio_source_raw != nullptr) audio_source_raw->MarkEnded();
   ::close(fd);
-  std::lock_guard<std::mutex> lock(m);
-  finished = true;
-  alive = false;
+  long long skipped;
+  {
+    std::lock_guard<std::mutex> lock(m);
+    skipped = dropped;
+    finished = true;
+    alive = false;
+  }
   __android_log_print(ANDROID_LOG_INFO, kTag,
                       "mov: 解码线程结束（帧=%lld，丢=%lld）", decoded.load(),
-                      dropped);
+                      skipped);
   AppendAppLogLine("mov: 播放结束 " + file_id + " 解出帧=" +
                    std::to_string(decoded.load()) + " 跳过=" +
-                   std::to_string(dropped));
+                   std::to_string(skipped) + " PCM帧=" +
+                   std::to_string(pcm_frames) + " 采样率=" + std::to_string(pcm_rate));
 }
 
 }  // namespace rlvm_android

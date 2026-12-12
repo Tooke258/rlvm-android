@@ -919,6 +919,7 @@ void AudioEngine::DecoderLoop() {
       const size_t got =
           channel->source->ReadFrames(buffer.data(), kChunkFrames);
       if (got == 0) {
+        if (channel->source->WaitingForData()) continue;
         if (channel->loop.load() && channel->source->Rewind()) {
           did_work = true;
           continue;
@@ -995,6 +996,10 @@ void AudioEngine::MixInto(int16_t* out,
     }
 
     const size_t got = channel->ring->Read(scratch, static_cast<size_t>(frames));
+    if (ci == kMovieAudioChannel && got != 0) {
+      movie_frames_mixed_.fetch_add(static_cast<uint32_t>(got),
+                                    std::memory_order_relaxed);
+    }
     if (got == 0) {
       // 缓冲空了但已经请求停播 ⇒ 直接停，别让淡出卡在这里。
       if (channel->fade_out_request.load(std::memory_order_relaxed)) {

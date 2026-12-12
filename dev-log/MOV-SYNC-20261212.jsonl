@@ -1,0 +1,1 @@
+{"content":"OP00 封包顺序模拟，假设 MP2 解码滞后 0、4、10 帧，350 ms 预读最多 59 张压缩图、1278746 字节，未触顶。MSVC 时钟测试通过。主机抽取实际 FrameRing、MovieAudioSource 和 ResamplingSource 代码，用 8212 个 1152 帧合成块逐次断供，得到 10296842 帧，空读可恢复且 EOF 正常。离线 assembleDebug 三 ABI 通过。未连接设备，需验证序章 OP 中后段、跳过、重播以及实际 MediaCodec PCM 输出总数。","type":"verification","date":"2026-12-12"}

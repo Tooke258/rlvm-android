@@ -68,6 +68,8 @@ class AudioSource {
  public:
   virtual ~AudioSource() {}
   virtual size_t ReadFrames(int16_t* out, size_t frames) = 0;
+  // ReadFrames 返回 0 时区分流式音源暂缺数据和永久 EOF。
+  virtual bool WaitingForData() const { return false; }
   virtual bool Rewind() = 0;
 };
 
@@ -106,6 +108,10 @@ class ResamplingSource : public AudioSource {
 
   size_t ReadFrames(int16_t* out, size_t frames) override;
   bool Rewind() override;
+
+  bool WaitingForData() const override {
+    return inner_ && inner_->WaitingForData();
+  }
 
   double ratio() const { return step_; }
 
@@ -208,6 +214,9 @@ class AudioEngine {
     int active_channels = 0;
   };
   Stats GetStats() const;
+  uint32_t MovieFramesMixed() const {
+    return movie_frames_mixed_.load(std::memory_order_relaxed);
+  }
   void ResetPeak();
 
   // 下面两个仅供音频回调使用。它们被公开只是为了不在头文件里引入 AAudio 类型——
@@ -225,6 +234,8 @@ class AudioEngine {
   void DecoderLoop();
 
   std::vector<std::unique_ptr<Channel>> channels_;
+  static_assert(std::atomic<uint32_t>::is_always_lock_free);
+  std::atomic<uint32_t> movie_frames_mixed_{0};
   std::atomic<bool> running_{false};
   std::atomic<bool> shutdown_requested_{false};
   std::atomic<bool> suspended_{false};
