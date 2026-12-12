@@ -12,6 +12,7 @@
 #include "android/game_file_system.h"
 #include "android/mov_player.h"
 #include "android/app_log.h"
+#include "android/pt_ui_asset.h"
 #include "android/font_engine.h"
 #include "systems/base/colour.h"
 #include "systems/base/system.h"
@@ -612,7 +613,7 @@ void AndroidSurface::RenderToScreen(const Rect& src, const Rect& dst,
 void AndroidSurface::RenderToScreenAsObject(const GraphicsObject& /*rp*/,
                                             const Rect& src, const Rect& dst,
                                             int alpha) const {
-  if (owner_ == nullptr) return;
+  if (!owner_ || (is_notice_ && owner_->notices_muted())) return;
   std::shared_ptr<AndroidSurface> target = owner_->frame_buffer();
   if (!target) return;
   // 近似实现：暂不应用对象自身的色调/亮度调制，只做带 alpha 的合成。
@@ -633,6 +634,7 @@ void AndroidSurface::GetDCPixel(const Point& pos, int& r, int& g, int& b) const 
 Surface* AndroidSurface::Clone() const {
   AndroidSurface* copy = new AndroidSurface(size_, owner_);
   copy->pixels_ = pixels_;
+  copy->is_notice_ = is_notice_;
   copy->region_table_ = region_table_;
   copy->region_table_explicit_ = region_table_explicit_;
   return copy;
@@ -660,6 +662,8 @@ AndroidGraphicsSystem::AndroidGraphicsSystem(System& system, Gameexe& gameexe)
 }
 
 void AndroidGraphicsSystem::BeginFrame() {
+  // 一帧只读取一次面板开关，避免同一块公告的图层跨状态。
+  notices_muted_ = rlvm_android::LbMuteEveDisplayWanted();
   // 每帧从干净缓冲开始（上游 GL 后端同样从清屏开始）。
   if (frame_buffer_) frame_buffer_->Fill(RGBAColour(0, 0, 0, 255));
 }
@@ -807,6 +811,8 @@ std::shared_ptr<const Surface> AndroidGraphicsSystem::LoadSurfaceFromFile(
       std::make_shared<AndroidSurface>(Size(width, height), this);
   surface->SetPixelsFromRGBA(pixels.data());
   surface->SetIsMask(is_mask);
+  surface->SetNotice(rlvm_android::ClassifyPtUiAsset(short_filename) ==
+                     rlvm_android::PtUiAsset::Notice);
 
   // GRP type-2 区域表：解码器已经把每个子图的矩形与原点偏移解析出来了，
   // 这里原样搬进表面。没有区域表的资源退化成「整张图一个子图」。

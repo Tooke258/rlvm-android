@@ -1,0 +1,3 @@
+{"date":"2026-12-12","type":"review","content":"用户确认菜单图案、残留与重置，允许收窄 D-042 两处移植补丁。SEEN7800 按钮与底板双重匹配，选择/取消后结束 objEveDisplay 再隐藏；排除隐藏对象和隐藏父对象的命中；关闭覆盖时清除已保存的旧按钮态。移除 module_obj_fg_bg.cc 全局 display 改写，Android 按帧仅屏蔽 PT_ANNnn、PT_CALLnn、PT_ANN_ARROWnn 素材。保留原面板及 diag 配置，未指定 diag 时不覆盖面板。"}
+{"date":"2026-12-12","type":"verification","content":"gradlew.bat --offline assembleDebug :app:compileReleaseKotlin 成功。MSVC 临时宿主桩运行按钮长操作源码：选择、取消、其他底板、其他按钮、隐藏子对象、隐藏父对象、非选择析构 7 组通过。build/applog-ui-tree.txt 的 27 个不同 PT_ 素材分类通过。git diff --check 通过。"}
+{"date":"2026-12-12","type":"next","content":"无 adb 设备。真机需核对暂停后 200ms 内立即关闭，菜单与公告同时出现时切换屏蔽，重复开关菜单、相册页码与二级确认。公告开关仅隐藏渲染，不解决脚本触发条件持续成立。"}

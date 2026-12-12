@@ -450,8 +450,8 @@ struct DiagOptions {
   // 按钮态图案覆盖：**默认不应用**（见 android/app_log.h 的用户定调）。
   // 想恢复引擎的 BTNOBJ.ACTION 行为，写 no_button_overrides=0。
   bool no_button_overrides = true;
-  // mute_eve_display=1：事件牌（objEveDisplay）显示抑制。默认关。
-  bool mute_eve_display = false;
+  // 未配置时保留面板从偏好设置恢复的值。
+  int mute_eve_display = -1;
   // audio_mix=voice,bgm,duck：音频分组增益（百分数，缺省 100,100,100 = 不干预）。
   // 对应 UI 面板「音频」那一段；见 audio_engine.h 的 SetAudioMix()。
   std::string audio_mix;
@@ -1429,7 +1429,7 @@ struct ObjBtnSelect : public RLOp_Store_Void {
               dynamic_cast<ParentGraphicsObjectData*>(&o.GetObjectData());
           if (parent) {
             for (GraphicsObject& c : parent->objects()) {
-              if (c.IsButton() && c.GetButtonGroup() == g_objbtn_group) {
+              if (c.has_object_data() && c.IsButton() && c.GetButtonGroup() == g_objbtn_group) {
                 ++btns;
                 Rect r = c.GetObjectData().DstRect(c, &o);
                 LbLog() << "[lb-ext] objbtn hit#" << btns << " child of obj="
@@ -1454,7 +1454,7 @@ struct ObjBtnSelect : public RLOp_Store_Void {
         for (GraphicsObject& o : g.GetForegroundObjects()) {
           auto consider = [&](GraphicsObject& b, GraphicsObject* parent) {
             if (!b.IsButton() || b.GetButtonGroup() != g_objbtn_group) return;
-            if (!b.has_object_data()) return;
+            if (!b.visible() || (parent && !parent->visible()) || !b.has_object_data()) return;
             Rect r = b.GetObjectData().DstRect(b, parent);
             if (r.Contains(pos)) hit = b.GetButtonNumber();
           };
@@ -1884,7 +1884,8 @@ void RunEngineOn(System& system,
   rlvm_android::SetLbGalleryProbe(diag.gallery_probe);
   rlvm_android::SetLbWipeCopyAll(diag.wipe_copy_all);
   rlvm_android::SetLbNoButtonOverrides(diag.no_button_overrides);
-  rlvm_android::SetLbMuteEveDisplay(diag.mute_eve_display);
+  if (diag.mute_eve_display >= 0)
+    rlvm_android::SetLbMuteEveDisplay(diag.mute_eve_display != 0);
   // audio_mix：三个百分数（voice,bgm,duck），缺省不干预。
   if (!diag.audio_mix.empty()) {
     int v[3] = {100, 100, 100};
@@ -2741,9 +2742,7 @@ void RequestStop(JNIEnv* /*env*/, jobject /*thiz*/) {
  * （不推进指令、不合成帧）与 AudioEngine::SetSuspended（静音 + 停 AAudio 回调）。
  */
 /**
- * 面板按钮「事件牌：屏蔽/恢复」：开关 `objEveDisplay` 的显示抑制
- * （见 android/app_log.h）。卡住的 PT_ANN/PT_CALL 那类牌子会被脚本每帧重申显示，
- * 一键屏蔽即可把它们彻底洗掉，不必追状态链。
+ * 面板切换公告图层，下一帧生效。
  */
 void SetMuteEveDisplay(JNIEnv* /*env*/, jobject /*thiz*/, jboolean on) {
   rlvm_android::SetLbMuteEveDisplay(on == JNI_TRUE);

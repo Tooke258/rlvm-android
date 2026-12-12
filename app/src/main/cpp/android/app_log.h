@@ -81,12 +81,7 @@ bool LbWipeCopyAllWanted();
 void SetLbNoButtonOverrides(bool on);
 bool LbNoButtonOverridesWanted();
 
-// 事件牌屏蔽（diag: mute_eve_display=1 / 面板按钮「清事件牌」）：
-// 让 `objEveDisplay(..., display=1, ...)` 一律按 display=0 处理。
-//
-// 用途：PT_ANN01/02、PT_CALL00 这类"事件牌/公告牌"卡住时（脚本每帧重新
-// `objEveDisplay(…,1,…)` 重申，所以单纯隐藏一帧没用），一键把它们彻底洗掉。
-// 用户定调（2026-10-07）：与其继续追状态链，不如给一个外部开关强制清理。
+// 事件牌开关供 Android 合成器按帧读取，仅跳过公告素材，不改脚本状态。
 void SetLbMuteEveDisplay(bool on);
 bool LbMuteEveDisplayWanted();
 

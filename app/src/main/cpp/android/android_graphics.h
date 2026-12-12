@@ -98,6 +98,7 @@ class AndroidSurface : public Surface {
   int GetNumPatterns() const override;
   const GrpRect& GetPattern(int patt_no) const override;
 
+  void SetNotice(bool notice) { is_notice_ = notice; }
   // 设置区域表。空表表示单图资源，自动退化成「整张图一个子图」。
   void SetRegionTable(std::vector<GrpRect> region_table);
   Size GetSize() const override;
@@ -188,6 +189,7 @@ class AndroidSurface : public Surface {
   int content_y0_ = 0;
   int content_x1_ = 0;  // 右开区间
   int content_y1_ = 0;  // 下开区间
+  bool is_notice_ = false;
   // 整面 alpha 是否全为 255（见 pixels_opaque()）。
   bool pixels_opaque_ = false;
 
@@ -230,6 +232,7 @@ class AndroidGraphicsSystem : public GraphicsSystem {
 
   // 当前帧缓冲（合成目标）。GL 线程通过它取像素。
   std::shared_ptr<AndroidSurface> frame_buffer() const { return frame_buffer_; }
+  bool notices_muted() const { return notices_muted_; }
   // 已完成的帧数，用于判断画面是否在更新。
   unsigned int frame_count() const { return frame_count_; }
 
@@ -241,6 +244,7 @@ class AndroidGraphicsSystem : public GraphicsSystem {
   std::map<int, std::shared_ptr<AndroidSurface>> display_contexts_;
   std::shared_ptr<AndroidSurface> last_frame_;
   std::shared_ptr<AndroidSurface> frame_buffer_;
+  bool notices_muted_ = false;
   unsigned int frame_count_ = 0;
 };
 

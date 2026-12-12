@@ -66,13 +66,7 @@ object NativeBridge {
      */
     external fun setEngineSuspended(suspended: Boolean)
 
-    /**
-     * 面板「事件牌：屏蔽/恢复」。
-     *
-     * 开关 `objEveDisplay` 的显示抑制：卡住的公告/事件牌（`PT_ANN*`、`PT_CALL*` 那类）
-     * 会被脚本每帧重新显示，单纯隐藏一帧没用——屏蔽之后引擎直接忽略"显示"请求，
-     * 一点即可洗掉，不必追状态链。见 android/app_log.h。
-     */
+    /** 仅切换小游戏公告图层，不修改菜单与脚本动画。 */
     external fun setMuteEveDisplay(on: Boolean)
 
     /**

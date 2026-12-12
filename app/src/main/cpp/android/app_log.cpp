@@ -2,6 +2,7 @@
 
 #include <android/log.h>
 
+#include <atomic>
 #include <cstdio>
 #include <chrono>
 #include <mutex>
@@ -212,7 +213,7 @@ void SetLbNoButtonOverrides(bool on) { g_lb_no_button_overrides = on; }
 bool LbNoButtonOverridesWanted() { return g_lb_no_button_overrides; }
 
 namespace {
-bool g_lb_mute_eve_display = false;
+std::atomic<bool> g_lb_mute_eve_display{false};
 }  // namespace
 
 void SetLbMuteEveDisplay(bool on) { g_lb_mute_eve_display = on; }

@@ -12,6 +12,7 @@
 #include <typeinfo>
 
 #include "android/android_graphics.h"
+#include "android/app_log.h"
 #include "android/audio_engine.h"
 #include "android/font_engine.h"
 #include "android/game_file_system.h"
@@ -997,7 +998,8 @@ void AndroidSystem::Run(RLMachine& machine) {
   //
   // 设备侧诊断文件写 dirty_gate=0 可以退回旧行为做对比。
   if (!IsRefreshBeforeRun() &&
-      (!IsDirtyGateEnabled() || graphics_->screen_needs_refresh())) {
+      (!IsDirtyGateEnabled() || graphics_->screen_needs_refresh() ||
+       graphics_->notices_muted() != rlvm_android::LbMuteEveDisplayWanted())) {
     RefreshAndClearDirty(*graphics_);
   }
 }

@@ -28,6 +28,8 @@
 
 #include "machine/rlmachine.h"
 #include "android/app_log.h"
+#include "android/pt_ui_asset.h"
+#include "systems/base/graphics_object_of_file.h"
 #include "systems/base/graphics_object.h"
 #include "systems/base/graphics_system.h"
 #include "systems/base/parent_graphics_object_data.h"
@@ -69,42 +71,57 @@ ButtonObjectSelectLongOperation::ButtonObjectSelectLongOperation(
   }
 }
 
-ButtonObjectSelectLongOperation::~ButtonObjectSelectLongOperation() {
-  // Disable overrides on all graphics objects we've dealt with.
-  for (ButtonPair& button_pair : buttons_) {
-    button_pair.first->ClearButtonOverrides();
-    // 移植补丁（2026-10-07，用户定调）：关菜单后按钮"残留在原地"。
-    //
-    // 现场：SEEN7800 的关闭路径只做
-    //     loop (intL[0] < 14): objVisible(221, 1+intL[0], 0)
-    // 也就是**只隐藏子对象 1..14**；而暂停菜单的底图/按钮落在 221 的
-    // **#0 / #15 / #16 / #17**（渲染树实测：CAM 菜单那 15 项仍挂在同一个父对象下，
-    // 子对象列表在换菜单时没有被清空），那条循环永远扫不到它们 ⇒ 关菜单后仍然 vis=1。
-    //
-    // 这里在长操作析构（= 菜单真正结束）时，把它管辖的按钮对象一并置为不可见。
-    // 属于引擎侧、窄口径的偏离：脚本下次要用它们时会重新 objVisible/objOfChild 建回来。
-    button_pair.first->SetVisible(0);
-    // 底板：渲染树实测，暂停菜单的底板 `PT_RMENU_BG00` 是**同一个父对象下的 child #0**
-    // （它与按钮 15/16/17 同父），不是按钮、因而不在 buttons_ 名单里 ——
-    // 只隐按钮会"按钮没了、底板还在"。这里把同父的 0 号子对象一并隐藏。
-    GraphicsObject* parent = button_pair.second;
-    if (parent && parent->has_object_data()) {
-      ParentGraphicsObjectData* parent_data =
-          dynamic_cast<ParentGraphicsObjectData*>(&parent->GetObjectData());
-      if (parent_data) {
-        LazyArray<GraphicsObject>& kids = parent_data->objects();
-        LazyArray<GraphicsObject>::full_iterator it = kids.full_begin();
-        if (it != kids.full_end() && it.valid()) it->SetVisible(0);
-      }
-    }
+namespace {
+using rlvm_android::PtUiAsset;
+
+PtUiAsset UiAsset(GraphicsObject& obj) {
+  if (obj.has_object_data()) {
+    auto* image = dynamic_cast<GraphicsObjectOfFile*>(&obj.GetObjectData());
+    if (image) return rlvm_android::ClassifyPtUiAsset(image->filename());
   }
+  return PtUiAsset::Other;
+}
+
+void HidePausePart(RLMachine& machine, GraphicsObject& obj) {
+  // 尚未结束的入场动画下一帧会重新 SetVisible(true)。只结束本对象的显示动画。
+  obj.EndObjectMutatorMatching(machine, -1, "objEveDisplay", 0);
+  obj.SetVisible(0);
+}
+}  // namespace
+
+ButtonObjectSelectLongOperation::~ButtonObjectSelectLongOperation() {
+  bool changed = false;
+  for (const ButtonPair& pair : buttons_) {
+    GraphicsObject& button = *pair.first;
+    if (button.GetButtonUsingOverides()) {
+      button.ClearButtonOverrides();
+      changed = true;
+    }
+    // SEEN7800 仅关闭 1..14。必须同时匹配按钮和同父底板，避免误删相册、
+    // 二级确认菜单以及其它游戏的 child 0。只在实际选择或取消后清理。
+    GraphicsObject* parent = pair.second;
+    if (!has_return_value_ || !parent || !parent->has_object_data() ||
+        UiAsset(button) != PtUiAsset::PauseButton) continue;
+    auto* data = dynamic_cast<ParentGraphicsObjectData*>(&parent->GetObjectData());
+    if (!data) continue;
+    auto& kids = data->objects();
+    auto first = kids.full_begin();
+    if (first == kids.full_end() || !first.valid() ||
+        UiAsset(*first) != PtUiAsset::PauseBackground) continue;
+    HidePausePart(machine_, button);
+    HidePausePart(machine_, *first);
+    changed = true;
+  }
+  if (changed && has_return_value_) machine_.system().graphics().ForceRefresh();
 }
 
 void ButtonObjectSelectLongOperation::MouseMotion(const Point& point) {
   GraphicsObject* hovering_button = NULL;
 
   for (ButtonPair& button_pair : buttons_) {
-    if (button_pair.first->has_object_data()) {
+    if (button_pair.first->visible() &&
+        (!button_pair.second || button_pair.second->visible()) &&
+        button_pair.first->has_object_data()) {
       GraphicsObjectData* data = &button_pair.first->GetObjectData();
       Rect screen_rect = data->DstRect(*button_pair.first, button_pair.second);
 
@@ -169,14 +186,17 @@ bool ButtonObjectSelectLongOperation::operator()(RLMachine& machine) {
 
 void ButtonObjectSelectLongOperation::SetButtonOverride(GraphicsObject* object,
                                                         const char* type) {
-  // 试验开关（diag: no_button_overrides=1）：完全不应用覆盖 ⇒ 对象渲染用脚本写的
-  // `patt_no_`，而不是 GAMEEXE.INI 的 BTNOBJ.ACTION 表。见 android/app_log.h。
-  if (rlvm_android::LbNoButtonOverridesWanted()) return;
+  // 默认保留脚本图案号。no_button_overrides=0 可恢复 BTNOBJ.ACTION。
+  if (rlvm_android::LbNoButtonOverridesWanted()) {
+    // 读档或复制对象可能带回旧覆盖；还原脚本图案号，不改写 patt_no。
+    if (object->GetButtonUsingOverides()) object->ClearButtonOverrides();
+    return;
+  }
   int action = object->GetButtonAction();
 
   GameexeInterpretObject key = gameexe_("BTNOBJ.ACTION", action, type);
   if (key.Exists()) {
     const std::vector<int>& ints = key.ToIntVector();
-    object->SetButtonOverrides(ints[0], ints[2], ints[3]);
+    if (ints.size() >= 4) object->SetButtonOverrides(ints[0], ints[2], ints[3]);
   }
 }
