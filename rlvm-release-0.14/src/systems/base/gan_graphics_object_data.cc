@@ -167,7 +167,9 @@ void GanGraphicsObjectData::ReadData(const std::string& file_name,
 GanGraphicsObjectData::Frame GanGraphicsObjectData::ReadSetFrame(
     const std::string& file_name,
     const char*& data) {
-  GanGraphicsObjectData::Frame frame;
+  // Tags are optional. Missing offsets must not read stack garbage, and a
+  // missing pattern uses the same no-image sentinel as an explicit -1.
+  GanGraphicsObjectData::Frame frame{-1, 0, 0, 0, 255, 0};
 
   int tag = read_i32(data);
   data += 4;
@@ -342,8 +344,8 @@ int GanGraphicsObjectData::GetRenderingAlpha(const GraphicsObject& go,
                  255);
     }
   }
-  // 没播动画（或该帧不画）时按普通对象算。
-  return go.GetComputedAlpha();
+  // 静态图案也必须跟随父对象淡入淡出。
+  return GraphicsObjectData::GetRenderingAlpha(go, parent);
 }
 
 void GanGraphicsObjectData::ObjectInfo(std::ostream& tree) {

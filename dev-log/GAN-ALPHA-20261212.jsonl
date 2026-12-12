@@ -1,0 +1,1 @@
+{"type":"verification","content":"MSVC 桩将静态 GAN 与基类渲染透明度逐对比较，65536 组通过，检查无父对象与动画透明度。缺失图案按 -1、缺失 alpha 按 255 兜底，并未从原版验证缺失标签语义。assembleDebug 通过。","date":"2026-12-12"}
