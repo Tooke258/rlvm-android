@@ -2081,7 +2081,9 @@ void RunEngineOn(System& system,
       ++logic_ticks;
     }
     if (graphics != nullptr) {
-      if (!logic_due) graphics->Refresh(nullptr);  // 保持画面每轮都合成
+      // 仅渲染轮次也必须尊重 Effect 的绘制权，直接抓取它提交的帧。
+      if (!logic_due && graphics->is_responsible_for_update())
+        graphics->Refresh(nullptr);
       CaptureFrame(*graphics);
       ++frames_presented;
     }

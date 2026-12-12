@@ -1,0 +1,2 @@
+{"date":"2026-12-12","type":"fix","content":"遵循 Effect 设置的 is_responsible_for_update。转场自行绘制时，常规刷新和仅渲染轮次均不覆盖转场帧、不清除脏标记，捕获仍继续。"}
+{"date":"2026-12-12","type":"verification","content":"临时 MSVC 宿主桩测试实际 RefreshAndClearDirty 与主循环抓帧片段，普通/转场 × 逻辑/仅渲染四组均通过。gradlew.bat --offline assembleDebug :app:compileReleaseKotlin 成功。未做真机转场验证。"}

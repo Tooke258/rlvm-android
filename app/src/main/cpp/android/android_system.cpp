@@ -938,6 +938,9 @@ AndroidSystem::~AndroidSystem() = default;
 // 合成一帧并按上游约定清脏标记。抽成函数是为了让"合帧时机"可切：
 // 现行为在脚本之后调用，`refresh_before_run=1` 时改为脚本之前调用（上游次序）。
 static void RefreshAndClearDirty(AndroidGraphicsSystem& g) {
+  // Effect 在长操作里自行 BeginFrame/EndFrame。此时普通合成会覆盖转场，
+  // 也不能清除转场结束后需要处理的脏标记。
+  if (!g.is_responsible_for_update()) return;
   // 诊断：小游戏里「脚本 ~16 帧/秒、画面却只有 ~1 帧/秒」，先量清这 1 秒花在哪。
   const auto t0 = std::chrono::steady_clock::now();
   g.Refresh(nullptr);
