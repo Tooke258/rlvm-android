@@ -772,18 +772,62 @@ static double fp_pop(void) { double v = g_fp[g_fptop]; g_fptop = (g_fptop + 1) &
 static uint16_t g_fpu_sw = 0;
 static uint16_t g_fpu_cw = 0x027f; /* 控制字：bit8-9 精度、bit10-11 舍入 */
 
-/* 按控制字的舍入模式把浮点转成整数（`_ftol2` 会先用 fldcw 切到"向零取整"）。 */
-static int64_t fp_to_int(double v) {
+static void fp_reset(uint16_t cw) {
+  memset(g_fp, 0, sizeof(g_fp));
+  g_fptop = 0;
+  g_fpu_sw = 0;
+  g_fpu_cw = cw;
+}
+
+static uint16_t fp_status(void) {
+  return (uint16_t)((g_fpu_sw & ~0x3800u) | (g_fptop << 11));
+}
+
+/* FRNDINT 和 FIST(P) 共用来宾 RC，不能借用宿主当前的舍入模式。 */
+static double fp_round(double v) {
   switch ((g_fpu_cw >> 10) & 3) {
-    case 0: return (int64_t)(v < 0 ? v - 0.5 : v + 0.5); /* 就近 */
-    case 1: return (int64_t)floor(v);
-    case 2: return (int64_t)ceil(v);
-    default: return (int64_t)v;                          /* 向零 */
+    case 1: return floor(v);
+    case 2: return ceil(v);
+    case 3: return trunc(v);
+    default:
+      if (!isfinite(v) || fabs(v) >= 4503599627370496.0) return v;
+      return copysign(v - remainder(v, 1.0), v); /* 最近偶数，保留负零 */
   }
 }
+
+static int64_t fp_to_int(double v, int bits) {
+  double r = fp_round(v);
+  double limit = ldexp(1.0, bits - 1);
+  if (!(r >= -limit && r < limit)) {
+    g_fpu_sw |= 1; /* 屏蔽 invalid 时写入对应宽度的 integer indefinite */
+    return bits == 64 ? INT64_MIN : -(INT64_C(1) << (bits - 1));
+  }
+  if (r != v) g_fpu_sw |= 0x20;
+  return (int64_t)r;
+}
+
+/* 一次完成余数计算。FPREM1 取最近偶数商，FPREM 取向零商。
+ * remquo 保留商的低位，避免把很大的商直接转成整数。 */
+static void fp_remainder(int nearest) {
+  double a = *XP(0), b = *XP(1);
+  int q = 0;
+  double r = remquo(fabs(a), fabs(b), &q);
+  if (!nearest && r < 0.0) {
+    r += fabs(b);
+    --q;
+  }
+  *XP(0) = signbit(a) ? -r : r;
+  g_fpu_sw &= (uint16_t)~0x4700u;
+  if (q & 4) g_fpu_sw |= 0x0100;
+  if (q & 2) g_fpu_sw |= 0x4000;
+  if (q & 1) g_fpu_sw |= 0x0200;
+}
+
 static void fp_cmp(double a, double b) {
-  g_fpu_sw &= (uint16_t)~(0x0100u | 0x0400u | 0x4000u); /* 清 C0/C2/C3 */
-  if (a > b) {
+  g_fpu_sw &= (uint16_t)~0x4700u;
+  if (isnan(a) || isnan(b)) {
+    g_fpu_sw |= 0x4500u; /* unordered */
+  } else if (a > b) {
     /* C3=0 C2=0 C0=0 */
   } else if (a < b) {
     g_fpu_sw |= 0x0100u; /* C0 */
@@ -854,7 +898,8 @@ static int x87_impl(uint8_t op) {
     }
     if (m.mod != 3 && reg == 3) {
       uint8_t *p = gpc(m.addr, 4, "fstp m32");
-      if (p) *(float *)p = (float)fp_pop();
+      float v = (float)fp_pop();
+      if (p) memcpy(p, &v, sizeof(v));
       return 0;
     }
     if (m.mod != 3 && reg == 5) { g_fpu_cw = rd16(m.addr); return 0; } /* fldcw */
@@ -866,7 +911,7 @@ static int x87_impl(uint8_t op) {
       }
       switch (m.raw) {
         case 0xe0: *XP(0) = -*XP(0); return 0;   /* fchs */
-        case 0xe1: *XP(0) = *XP(0) < 0 ? -*XP(0) : *XP(0); return 0; /* fabs */
+        case 0xe1: *XP(0) = fabs(*XP(0)); return 0; /* fabs */
         case 0xe4: fp_cmp(*XP(0), 0.0); return 0;                       /* ftst */
         case 0xe8: fp_push(1.0); return 0;       /* fld1 */
         case 0xe9: fp_push(3.3219280948873623); return 0;               /* fldl2t   = log2(10) */
@@ -879,12 +924,15 @@ static int x87_impl(uint8_t op) {
         case 0xf1: { double t = *XP(1) * fp_log2(*XP(0)); fp_pop(); *XP(0) = t; return 0; } /* fyl2x */
         case 0xf2: { double t = tan(*XP(0)); *XP(0) = t; fp_push(1.0); return 0; }   /* fptan */
         case 0xf3: { double t = atan2(*XP(1), *XP(0)); fp_pop(); *XP(0) = t; return 0; } /* fpatan */
-        case 0xf5: case 0xf8: *XP(0) = fmod(*XP(0), *XP(1)); return 0;  /* fprem1/fprem（近似） */
-        case 0xf6: case 0xf7: return 0;                                 /* fdecstp/fincstp：本模型不需要 */
+        case 0xf5: case 0xf8: fp_remainder(m.raw == 0xf5); return 0;
+        case 0xf6: case 0xf7: /* FDECSTP / FINCSTP：只转动 TOP，不移动寄存器 */
+          g_fptop = (g_fptop + (m.raw == 0xf6 ? 7 : 1)) & 7;
+          g_fpu_sw &= (uint16_t)~0x0200u;
+          return 0;
         case 0xf9: { double t = *XP(1) * fp_log2(*XP(0) + 1.0); fp_pop(); *XP(0) = t; return 0; } /* fyl2xp1 */
         case 0xfa: *XP(0) = sqrt(*XP(0)); return 0;
         case 0xfb: { double s0 = sin(*XP(0)), c0 = cos(*XP(0)); *XP(0) = s0; fp_push(c0); return 0; } /* fsincos */
-        case 0xfc: *XP(0) = ((g_fpu_cw >> 10) & 3) == 3 ? trunc(*XP(0)) : nearbyint(*XP(0)); return 0;
+        case 0xfc: *XP(0) = fp_round(*XP(0)); return 0;
         case 0xfe: *XP(0) = sin(*XP(0)); return 0;
         case 0xff: *XP(0) = cos(*XP(0)); return 0;
       }
@@ -895,8 +943,8 @@ static int x87_impl(uint8_t op) {
       fp_push(p ? (double)*(int32_t *)p : 0.0);
       return 0;
     }
-    if (reg == 3) { uint32_t v = (uint32_t)fp_to_int(*XP(0)); fp_pop(); wr32(m.addr, v); return 0; }
-    if (reg == 2) { wr32(m.addr, (uint32_t)fp_to_int(*XP(0))); return 0; } /* fist m32 */
+    if (reg == 3) { uint32_t v = (uint32_t)fp_to_int(*XP(0), 32); fp_pop(); wr32(m.addr, v); return 0; }
+    if (reg == 2) { wr32(m.addr, (uint32_t)fp_to_int(*XP(0), 32)); return 0; } /* fist m32 */
   } else if (op == 0xda && m.mod != 3) { /* m32int 整数算术（FIADD…FIDIVR）
      * 真机正是死在这一族的缺失实现上：0x100033ED 的 `da 46 4c`（fiadd dword
      * [esi+0x4c]）以前报「未实现指令」→ 每次 CallDLL 都被中途放弃，小游戏被
@@ -919,7 +967,8 @@ static int x87_impl(uint8_t op) {
     fp_pop();
     return 0;
   } else if (op == 0xdb && m.mod == 3 && (m.raw == 0xe2 || m.raw == 0xe3)) { /* fnclex/fninit */
-    g_fpu_sw = 0;
+    if (m.raw == 0xe3) fp_reset(0x037f);
+    else g_fpu_sw &= 0x7f00u; /* FNCLEX 保留 TOP 和比较结果 */
     return 0;
   } else if (op == 0xdc) { /* m64real */
     if (m.mod != 3) {
@@ -962,7 +1011,8 @@ static int x87_impl(uint8_t op) {
     }
     if (reg == 3) {
       uint8_t *p = gpc(m.addr, 8, "fstp m64");
-      if (p) *(double *)p = fp_pop();
+      double v = fp_pop();
+      if (p) memcpy(p, &v, sizeof(v));
       return 0;
     }
   } else if (op == 0xdd) { /* dd 寄存器形式：ffree / fst st(i) / fstp st(i) / fucom(p) */
@@ -1046,18 +1096,30 @@ static int x87_impl(uint8_t op) {
     }
   } else if (op == 0xdf) {
     if (m.mod == 3 && m.raw == 0xe0) { /* fnstsw ax */
-      cpu.eax = (cpu.eax & 0xffff0000u) | (uint32_t)g_fpu_sw;
+      cpu.eax = (cpu.eax & 0xffff0000u) | (uint32_t)fp_status();
       return 0;
     }
-    if (m.mod != 3 && reg == 5) { /* fild m16 */
+    if (m.mod != 3 && reg == 0) { /* fild m16 */
       uint8_t *p = gpc(m.addr, 2, "fild m16");
       fp_push(p ? (double)*(int16_t *)p : 0.0);
+      return 0;
+    }
+    if (m.mod != 3 && reg == 5) { /* FILD m64int，来宾地址可能未对齐 */
+      int64_t v = 0;
+      uint8_t *p = gpc(m.addr, 8, "fild m64");
+      if (p) memcpy(&v, p, sizeof(v));
+      fp_push((double)v);
+      return 0;
+    }
+    if (m.mod != 3 && (reg == 2 || reg == 3)) {
+      wr16(m.addr, (uint16_t)fp_to_int(*XP(0), 16));
+      if (reg == 3) fp_pop();
       return 0;
     }
     /* DF /7 = fistpll：**8 字节** int64（不是 int16）。写错的话，紧接着的
      * `movl -0x8(%ebp),%edx` 会读到旧垃圾，整数结果就变成 0xEFDFxxxx 那种值。 */
     if (m.mod != 3 && reg == 7) {
-      uint64_t v = (uint64_t)fp_to_int(*XP(0));
+      uint64_t v = (uint64_t)fp_to_int(*XP(0), 64);
       fp_pop();
       wr32(m.addr, (uint32_t)v);
       wr32(m.addr + 4, (uint32_t)(v >> 32));
@@ -1270,7 +1332,7 @@ static int step(void) {
             "  %08x eax=%08x ecx=%08x edx=%08x esp=%08x ebp=%08x"
             " st0=%.6g st1=%.6g st2=%.6g sw=%04x\n",
             cpu.eip, cpu.eax, cpu.ecx, cpu.edx, cpu.esp, cpu.ebp, *XP(0), *XP(1),
-            *XP(2), g_fpu_sw);
+            *XP(2), fp_status());
     /* 前缀和表：参数错会让它把表后面一大片内存写花，单独打出来 */
     if (cpu.eip == IMAGE_BASE + 0x22D0) {
       fprintf(stderr, "      ^ 调 prefix_sum(dst=%08x src=%08x count=%d) 来自 %08x\n",
@@ -1852,6 +1914,7 @@ int pt00_emu_load_image(const void *data, unsigned size) {
   }
   memset(g_mem, 0, GUEST_SIZE);
   memset(&cpu, 0, sizeof(cpu));
+  fp_reset(0x027f); /* 新镜像从宿主默认控制字开始，不继承上一次运行 */
   memset(g_tls_val, 0, sizeof(g_tls_val));
   memset(g_tls_used, 0, sizeof(g_tls_used));
   memset(g_stub_hits, 0, sizeof(g_stub_hits));

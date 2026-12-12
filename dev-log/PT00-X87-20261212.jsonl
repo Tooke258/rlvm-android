@@ -1,0 +1,3 @@
+{"date":"2026-12-12","type":"review","content":"PT00 x87 定向审核。MSVC x86 内联汇编运行相同两字节指令，检查各活动槽、TOP、控制字、所选条件位和内存写回。初始 202 项发现 16 项差异。修复 FILD/FIST(P) 宽度、RC、越界转换、状态字、NaN 无序比较、FABS 负零、两种余数和栈顶旋转、初始化与清异常。模拟器丢弃无效地址写入时保持 FSTP 弹栈。"}
+{"date":"2026-12-12","type":"verification","content":"在 x86 MSVC 开发者命令行进入 tools/pt00_emu，执行 cl /O2 /utf-8 x87_test.c && x87_test.exe。215 项 × 8 个 TOP，旧 HEAD 1529 项差异（多数涉及 FNSTSW 缺少 TOP，不代表独立 bug 数），新版 0 差异。重编译 emu.exe 与 oracle.exe，compare.py 冒烟 7、长序列无种子 280、有种子 280、5 个 func50 种子各 4，共 587 次调用的返回值与 intD 改动一致。空输入退出码 2。gradlew.bat --offline assembleDebug 通过。"}
+{"date":"2026-12-12","type":"limitations","content":"寄存器仍用 double，未完整模拟 80 位、空槽标签、栈异常、全部状态位和大指数差的分步余数。硬件比较只覆盖选定指令和输入，非完整游戏验证。未连接 Android 真机。"}

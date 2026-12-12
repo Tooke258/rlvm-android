@@ -41,6 +41,10 @@ def per_call_lines(text):
 
 def run(cmd):
     p = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+    if p.returncode:
+        print("%s 退出码 %d" % (cmd[0], p.returncode), file=sys.stderr)
+        print((p.stdout + p.stderr)[-1500:], file=sys.stderr)
+        raise SystemExit(2)
     return p.stdout + p.stderr
 
 
@@ -63,7 +67,10 @@ def main():
     seed_arg = ["--seed", seed] if seed else []
     ref = per_call_lines(run([ORACLE, dll, calls] + seed_arg))
     got = per_call_lines(run([emu, dll, calls] + seed_arg))
-    if limit:
+    if not ref or not got:
+        print("无法对照：未取得有效调用记录，oracle=%d emu=%d" % (len(ref), len(got)))
+        return 2
+    if limit > 0:
         ref, got = ref[:limit], got[:limit]
 
     print("# oracle 调用数=%d  emu=%s 调用数=%d" % (len(ref), os.path.basename(emu), len(got)))
