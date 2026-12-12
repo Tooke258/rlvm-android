@@ -34,6 +34,8 @@
 #include <string>
 #include <vector>
 
+#include "systems/base/animation_pause.h"
+
 class GraphicsObject;
 class Point;
 class RLMachine;
@@ -57,8 +59,12 @@ class GraphicsObjectData {
   void set_owned_by(GraphicsObject& godata) { owned_by_ = &godata; }
 
   void set_is_currently_playing(bool in) {
+    animation_pause_ = AnimationPause();
     currently_playing_ = in;
     if (in) animation_finished_ = false;
+  }
+  void SetAnimationPaused(bool paused, unsigned now) {
+    if (currently_playing_) animation_pause_.Set(paused, now);
   }
   bool is_currently_playing() const { return currently_playing_; }
 
@@ -93,6 +99,11 @@ class GraphicsObjectData {
   virtual Rect DstRect(const GraphicsObject& go, const GraphicsObject* parent);
 
  protected:
+  template <typename Tick>
+  bool CanAdvanceAnimation(Tick& origin) {
+    return currently_playing_ && animation_pause_.CanAdvance(origin);
+  }
+
   bool loops_animation() const { return after_animation_ == AFTER_LOOP; }
 
   // Function called after animation ends when this object has been
@@ -136,6 +147,7 @@ class GraphicsObjectData {
   GraphicsObject* owned_by_;
 
   bool currently_playing_;
+  AnimationPause animation_pause_;
 
   // Whether we're on the final frame (and are in AFTER_NONE mode).
   bool animation_finished_;

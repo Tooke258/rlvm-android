@@ -116,7 +116,7 @@ GraphicsObjectData* GraphicsObjectOfFile::Clone() const {
 // -----------------------------------------------------------------------
 
 void GraphicsObjectOfFile::Execute(RLMachine& machine) {
-  if (!is_currently_playing()) return;
+  if (!CanAdvanceAnimation(time_at_last_frame_change_)) return;
 
   const unsigned int now = system_.event().GetTicks();
   const unsigned int elapsed = now - time_at_last_frame_change_;

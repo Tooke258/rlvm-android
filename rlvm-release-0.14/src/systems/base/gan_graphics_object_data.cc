@@ -259,7 +259,7 @@ GraphicsObjectData* GanGraphicsObjectData::Clone() const {
 }
 
 void GanGraphicsObjectData::Execute(RLMachine& machine) {
-  if (!is_currently_playing() || current_frame_ < 0) return;
+  if (!CanAdvanceAnimation(time_at_last_frame_change_) || current_frame_ < 0) return;
   const unsigned int now = system_.event().GetTicks();
   const unsigned int elapsed = now - time_at_last_frame_change_;
   unsigned int remaining = elapsed;

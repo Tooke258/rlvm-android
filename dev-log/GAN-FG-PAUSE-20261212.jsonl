@@ -1,0 +1,1 @@
+{"type":"verification","content":"原版 004B972D / 004B973C 分派到 00453B50 / 00453C50，前景及子层分别置暂停标志和恢复时重设时间基准。实现按播放实例扣除菜单时间，保留帧内进度，暂停状态不序列化。离线 assembleDebug、animation_pause、gan_timing、gan_pattern 及提取真实处理函数的模拟前景树测试通过。未连接设备，TIME 残留待验证。","date":"2026-12-12"}

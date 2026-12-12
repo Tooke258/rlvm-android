@@ -1324,6 +1324,31 @@ struct LbChildObj1058 : public RLOp_Void_2<IntConstant_T, IntConstant_T> {
   }
 };
 
+// GanFg 101/102 apply to existing foreground animations, including children.
+// New menu objects and script-driven motion keep their own clocks.
+struct ForegroundAnimationPause : RLOp_Void_Void {
+  explicit ForegroundAnimationPause(bool paused) : paused_(paused) {}
+
+  void operator()(RLMachine& machine) override {
+    const unsigned now = machine.system().event().GetTicks();
+    for (auto& obj : machine.system().graphics().GetForegroundObjects())
+      Apply(obj, now);
+  }
+
+ private:
+  void Apply(GraphicsObject& obj, unsigned now) const {
+    if (!obj.has_object_data()) return;
+    auto& data = obj.GetObjectData();
+    if (auto* layer = dynamic_cast<ParentGraphicsObjectData*>(&data)) {
+      for (auto& child : layer->objects()) Apply(child, now);
+    } else {
+      data.SetAnimationPaused(paused_, now);
+    }
+  }
+
+  const bool paused_;
+};
+
 // 2:87:1002 adds to the child object's base Y, independently of
 // AdjustVert. SEEN7500 resets the base position before each shadow shift.
 struct ChildAddY : RLOp_Void_3<IntConstant_T, IntConstant_T, IntConstant_T> {
@@ -1539,13 +1564,8 @@ class AndroidRLMachine : public RLMachine {
       }
     } else if (module != nullptr && module->module_type() == 1 &&
                module->module_number() == 73) {
-      // GanFg（立绘动画）：RLVM 只有 3/4/104/1000..1007，而 LBEX 脚本用 101/102。
-      // ⚠️ 这两条**很可能是"实体不渲染"的源头之一**（动画/显示控制）—— 这里只做到
-      // "不再刷 Undefined"的容错；真语义要按 D-040 用真值标定后实现。
-      for (const int op : {101, 102}) {
-        module->AddOpcode(op, 0, "lb_ignore_ganfg",
-                          new LbIgnoreRawArgs(73, op, "GanFg"));
-      }
+      module->AddOpcode(101, 0, "ganPauseAll", new ForegroundAnimationPause(true));
+      module->AddOpcode(102, 0, "ganResumeAll", new ForegroundAnimationPause(false));
     } else if (module != nullptr && module->module_type() == 1 &&
                module->module_number() == 12) {
       // Syscom：RLVM 有 1210..1216，LBEX 还用 1103(overload 1)。

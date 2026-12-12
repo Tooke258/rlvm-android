@@ -192,7 +192,7 @@ void AnmGraphicsObjectData::FixAxis(Frame& frame, int width, int height) {
 }
 
 void AnmGraphicsObjectData::Execute(RLMachine& machine) {
-  if (is_currently_playing())
+  if (CanAdvanceAnimation(time_at_last_frame_change_))
     AdvanceFrame();
 }
 
