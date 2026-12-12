@@ -1,0 +1,1 @@
+{"date":"2026-12-12","content":"普通模式下仅点击时遍历按钮。保留选择存档点和每 2100 次完成调用的成本统计。详细诊断由 pt00_verbose 控制，自动树转储改用不发布帧的 DumpGraphicsTree。assembleDebug 成功，未使用 ADB。","type":"verification"}

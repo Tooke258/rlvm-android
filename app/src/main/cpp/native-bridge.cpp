@@ -1369,20 +1369,6 @@ int g_objbtn_group = 2;
 bool g_lb_verbose = false;
 void SetLbVerbose(bool on) { g_lb_verbose = on; }
 
-namespace {
-class LbNullBuf : public std::streambuf {
- protected:
-  int overflow(int c) override { return c; }
-};
-}  // namespace
-
-/** 默认丢弃的小游戏诊断流；g_lb_verbose 时才真的往 stdout 写。 */
-std::ostream& LbLog() {
-  static LbNullBuf buf;
-  static std::ostream null_stream(&buf);
-  return g_lb_verbose ? std::cout : null_stream;
-}
-
 struct ObjBtnConfig2 : public RLOp_Void_2<IntConstant_T, IntConstant_T> {
   void operator()(RLMachine& machine, int group, int value) {
     g_objbtn_group = group;
@@ -1393,96 +1379,93 @@ struct ObjBtnNoop : public RLOp_Void_Void {
   void operator()(RLMachine& machine) {}
 };
 
-// 30 / 32：等对象按钮点击，把被点按钮的下标写进 store 寄存器
-// （cancelable 的那条对应上游的 select_objbtn_cancel）。
+// These LB scripts poll every frame, including frames without a click.
 struct ObjBtnSelect : public RLOp_Store_Void {
-  explicit ObjBtnSelect(bool cancelable) : cancelable_(cancelable) {}
   int operator()(RLMachine& machine) override {
     if (machine.ShouldSetSelcomSavepoint()) machine.MarkSavepoint();
-    // 诊断：把「这一组里到底有几个按钮、各自在哪」打出来 —— 小游戏卡住时
-    // 最常见的原因就是按钮组是空的（对象没标成按钮 / 组号不对），或者点位不对。
-    {
-      int fg = 0, btns = 0, idx = -1;
-      int hit = -1;  // 本帧鼠标点中的组内按钮编号（-1 = 点在非按钮处）
-      GraphicsSystem& g = machine.system().graphics();
+    auto& g = machine.system().graphics();
+    auto& es = static_cast<AndroidEventSystem&>(machine.system().event());
+    Point pos;
+    int b1 = 0, b2 = 0;
+    es.GetCursorPos(pos, b1, b2);
+    const bool clicked = es.ClickSeenThisFrame();
+    if (clicked) pos = es.ClickPosition();
+    int hit = -1;
+    if (b1 == 1 || clicked) {
       for (GraphicsObject& o : g.GetForegroundObjects()) {
-        ++fg; ++idx;
-        if (o.IsButton() && o.GetButtonGroup() == g_objbtn_group) {
-          ++btns;
-          Rect r = o.has_object_data()
-                       ? o.GetObjectData().DstRect(o, nullptr)
-                       : Rect();
-          LbLog() << "[lb-ext] objbtn hit#" << btns << " obj=" << idx
-                    << " group=" << o.GetButtonGroup() << " rect=(" << r.x()
-                    << "," << r.y() << " " << r.width() << "x" << r.height()
-                    << ") show=" << o.visible() << std::endl;
-        } else if (o.has_object_data()) {
+        auto consider = [&](GraphicsObject& b, GraphicsObject* parent) {
+          if (!b.IsButton() || b.GetButtonGroup() != g_objbtn_group) return;
+          if (!b.visible() || (parent && !parent->visible()) || !b.has_object_data()) return;
+          Rect r = b.GetObjectData().DstRect(b, parent);
+          if (r.Contains(pos)) hit = b.GetButtonNumber();
+        };
+        consider(o, nullptr);
+        if (o.has_object_data()) {
           ParentGraphicsObjectData* parent =
               dynamic_cast<ParentGraphicsObjectData*>(&o.GetObjectData());
           if (parent) {
-            for (GraphicsObject& c : parent->objects()) {
-              if (c.has_object_data() && c.IsButton() && c.GetButtonGroup() == g_objbtn_group) {
-                ++btns;
-                Rect r = c.GetObjectData().DstRect(c, &o);
-                LbLog() << "[lb-ext] objbtn hit#" << btns << " child of obj="
-                          << idx << " group=" << c.GetButtonGroup()
-                          << " rect=(" << r.x() << "," << r.y() << " "
-                          << r.width() << "x" << r.height() << ")"
-                          << std::endl;
-              }
-            }
+            for (GraphicsObject& c : parent->objects()) consider(c, &o);
           }
         }
       }
-      // 命中判定：鼠标当前按着时，落在哪个组内按钮的屏幕矩形里。
-      Point pos;
-      int b1 = 0, b2 = 0;
-      machine.system().event().GetCursorPos(pos, b1, b2);
-      AndroidEventSystem& es =
-          static_cast<AndroidEventSystem&>(machine.system().event());
-      const bool pressed = (b1 == 1) || es.ClickSeenThisFrame();
-      if (pressed) {
-        if (es.ClickSeenThisFrame()) pos = es.ClickPosition();
-        for (GraphicsObject& o : g.GetForegroundObjects()) {
-          auto consider = [&](GraphicsObject& b, GraphicsObject* parent) {
-            if (!b.IsButton() || b.GetButtonGroup() != g_objbtn_group) return;
-            if (!b.visible() || (parent && !parent->visible()) || !b.has_object_data()) return;
-            Rect r = b.GetObjectData().DstRect(b, parent);
-            if (r.Contains(pos)) hit = b.GetButtonNumber();
-          };
-          consider(o, nullptr);
-          if (o.has_object_data()) {
-            ParentGraphicsObjectData* parent =
-                dynamic_cast<ParentGraphicsObjectData*>(&o.GetObjectData());
-            if (parent) {
-              for (GraphicsObject& c : parent->objects()) consider(c, &o);
-            }
-          }
-        }
-      }
-      LbLog() << "[lb-ext] objbtn poll group=" << g_objbtn_group
-                << " at=" << pos.x() << "," << pos.y() << " b1=" << b1
-                << " b2=" << b2 << " fg_objects=" << fg
-                << " buttons_in_group=" << btns << " -> " << hit << std::endl;
-      // 就在「要等玩家点选」这一刻把图形栈转储出来：小游戏卡住时画面到底有什么、
-      // 每个对象的源/目标矩形是不是 0×0，一望便知（引擎卡着不会走到退出路径的 dump）。
-      static int tree_dumps = 0;
-      if (tree_dumps < 2) {
-        ++tree_dumps;
-        std::ostringstream tree;
-        if (auto* android = dynamic_cast<AndroidGraphicsSystem*>(&g))
-          android->DumpGraphicsTree(tree);
-        std::cout << "[lb-ext] graphics tree:" << std::endl << tree.str() << std::endl;
-        // 同一刻把脚本侧 intD 整片打出来 —— 给「PC pt00_probe --full」逐项对照用
-        // （小游戏的相机/相位差异都在这块数组里）。
-        pt00emu::DumpIntD(machine);
-      }
-      return hit;  // 非阻塞：本帧直接给出结果（-1 = 点在非按钮处 = 脚本判「挥棒」）
+
     }
+    if (g_lb_verbose) Trace(machine, g, pos, b1, b2, hit);
+    return hit;
   }
 
  private:
-  bool cancelable_;
+  void Trace(RLMachine& machine, GraphicsSystem& g, Point pos,
+             int b1, int b2, int hit) {
+    int fg = 0, btns = 0, idx = -1;
+    for (GraphicsObject& o : g.GetForegroundObjects()) {
+      ++fg; ++idx;
+      if (o.IsButton() && o.GetButtonGroup() == g_objbtn_group) {
+        ++btns;
+        Rect r = o.has_object_data()
+                     ? o.GetObjectData().DstRect(o, nullptr)
+                     : Rect();
+        std::cout << "[lb-ext] objbtn hit#" << btns << " obj=" << idx
+                  << " group=" << o.GetButtonGroup() << " rect=(" << r.x()
+                  << "," << r.y() << " " << r.width() << "x" << r.height()
+                  << ") show=" << o.visible() << std::endl;
+      } else if (o.has_object_data()) {
+        ParentGraphicsObjectData* parent =
+            dynamic_cast<ParentGraphicsObjectData*>(&o.GetObjectData());
+        if (parent) {
+          for (GraphicsObject& c : parent->objects()) {
+            if (c.has_object_data() && c.IsButton() && c.GetButtonGroup() == g_objbtn_group) {
+              ++btns;
+              Rect r = c.GetObjectData().DstRect(c, &o);
+              std::cout << "[lb-ext] objbtn hit#" << btns << " child of obj="
+                        << idx << " group=" << c.GetButtonGroup()
+                        << " rect=(" << r.x() << "," << r.y() << " "
+                        << r.width() << "x" << r.height() << ")"
+                        << std::endl;
+            }
+          }
+        }
+      }
+    }
+    std::cout << "[lb-ext] objbtn poll group=" << g_objbtn_group
+              << " at=" << pos.x() << "," << pos.y() << " b1=" << b1
+              << " b2=" << b2 << " fg_objects=" << fg
+              << " buttons_in_group=" << btns << " -> " << hit << std::endl;
+    // 就在「要等玩家点选」这一刻把图形栈转储出来：小游戏卡住时画面到底有什么、
+    // 每个对象的源/目标矩形是不是 0×0，一望便知（引擎卡着不会走到退出路径的 dump）。
+    if (tree_dumps_ < 2) {
+      ++tree_dumps_;
+      std::ostringstream tree;
+      if (auto* android = dynamic_cast<AndroidGraphicsSystem*>(&g))
+        android->DumpGraphicsTree(tree);
+      std::cout << "[lb-ext] graphics tree:" << std::endl << tree.str() << std::endl;
+      // 同一刻把脚本侧 intD 整片打出来 —— 给「PC pt00_probe --full」逐项对照用
+      // （小游戏的相机/相位差异都在这块数组里）。
+      pt00emu::DumpIntD(machine);
+    }
+  }
+
+  int tree_dumps_ = 0;
 };
 
 // 上游没有的模块族 2:87（脚本用它设置「父对象的某个子对象」的状态）。
@@ -1599,8 +1582,8 @@ class AndroidRLMachine : public RLMachine {
       module->AddOpcode(21, 0, "objbtn_21", new ObjBtnNoop());
       module->AddOpcode(22, 1, "objbtn_cfg", new ObjBtnConfig2());
       module->AddOpcode(23, 0, "objbtn_23", new ObjBtnNoop());
-      module->AddOpcode(30, 0, "objbtn_select", new ObjBtnSelect(false));
-      module->AddOpcode(32, 0, "objbtn_select_cancel", new ObjBtnSelect(true));
+      module->AddOpcode(30, 0, "objbtn_select", new ObjBtnSelect());
+      module->AddOpcode(32, 0, "objbtn_select_cancel", new ObjBtnSelect());
     }
     RLMachine::AttachModule(module);
   }
@@ -1739,7 +1722,7 @@ void RunEngineOn(System& system,
   __android_log_print(ANDROID_LOG_INFO, kLogTag, "step: AddGameHacks");
   // lb_minigame=1 且本作是 LB/LBEX 时，不注册那个「直接 ReturnFromFarcall
   // 跳过棒球小游戏」的 line action（上游 game_hacks.cc:65），让小游戏真跑。
-  LittleBustersPT00DLL::SetCallLogging(diag.lb_minigame);
+  LittleBustersPT00DLL::SetCallLogging(diag.pt00_verbose);
   bool skip_game_hacks = false;
   if (diag.lb_minigame) {
     const std::string diskmark = gameexe("DISKMARK").ToString("");

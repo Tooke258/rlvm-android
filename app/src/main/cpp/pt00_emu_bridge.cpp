@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "android/android_graphics.h"
 #include "libreallive/intmemref.h"
 #include "machine/memory.h"
 #include "machine/rlmachine.h"
@@ -278,7 +279,7 @@ bool CallDLL(RLMachine& machine, int func, int a1, int a2, int a3, int a4) {
               << "," << a3 << "," << a4 << ")" << std::endl;
   }
   // Report costs over the same interval as the histogram. A script update
-  // can issue far more than 35 trace.calls, so track actual func 31 trace.calls too.
+  // can issue far more than 35 calls, so track actual func 31 calls too.
   using Clock = std::chrono::steady_clock;
   auto DumpFuncHistogram = [&]() {
     std::ostringstream os;
@@ -295,13 +296,13 @@ bool CallDLL(RLMachine& machine, int func, int a1, int a2, int a3, int a4) {
     std::cerr << os.str() << std::endl;
   };
 
-  // 每 ~35 次调用（= 脚本一帧）打一次关键 intD 快照：用来判断 DLL 的状态机
-  // 到底有没有推进（卡在小游戏时最需要看这个）。前 3 帧全打，之后每 60 帧一次。
-  if (++trace.call_count % 35 == 0) {
+  // Verbose snapshots use call intervals, not estimated simulation frames.
+  ++trace.call_count;
+  if (g_verbose && trace.call_count % 35 == 0) {
     if (trace.frames_logged < 3 || (trace.call_count / 35) % 60 == 0) {
       ++trace.frames_logged;
       std::ostringstream os;
-      os << "[pt00] frame " << (trace.call_count / 35) << " intD[30]=" << GetD(machine, 30)
+      os << "[pt00] calls " << trace.call_count << " intD[30]=" << GetD(machine, 30)
          << " [46]=" << GetD(machine, 46) << " [210]=" << GetD(machine, 210)
          << " [320]=" << GetD(machine, 320) << " [350]=" << GetD(machine, 350)
          << " | ball1800..1804=";
@@ -437,25 +438,19 @@ bool CallDLL(RLMachine& machine, int func, int a1, int a2, int a3, int a4) {
       os << " ent0=(" << GetD(machine, 1010) << "," << GetD(machine, 1011) << ","
          << GetD(machine, 1012) << ")";
       std::cerr << os.str() << std::endl;
-      DumpFuncHistogram();
     }
   }
 
-  // intD 是 DLL 与脚本唯一的交换区：进来先把引擎的值灌给执行器，
-  // 小游戏期间定期把图形栈转储出来（卡住时引擎不会走到退出路径里的 dump_graphics）：
-  // 每 30 帧一次、最多 5 次，用来确认球/人物这些对象的 src/dst 矩形是不是 0×0。
-  if (trace.call_count % 35 == 0) {
-    const uint64_t frame_no = trace.call_count / 35;
-    if (trace.tree_dumps < 5 && frame_no % 30 == 0) {
-      ++trace.tree_dumps;
+  // A diagnostic capture must not publish a partially updated frame.
+  if (g_verbose && trace.tree_dumps < 5 && trace.call_count % 1050 == 0) {
+    ++trace.tree_dumps;
+    if (auto* graphics = dynamic_cast<AndroidGraphicsSystem*>(&machine.system().graphics())) {
       std::ostringstream tree;
-      machine.system().graphics().Refresh(&tree);
-      std::cerr << "[pt00] graphics tree @frame " << frame_no << ":" << std::endl
-                << tree.str() << std::endl;
+      graphics->DumpGraphicsTree(tree);
+      std::cerr << "[pt00] graphics tree @call " << trace.call_count << ":"
+                << std::endl << tree.str() << std::endl;
     }
   }
-  // func 直方图：默认只在需要时打（见 g_verbose）。
-  if (g_verbose && trace.call_count % 2000 == 0) DumpFuncHistogram();
   // 跑完再把改动写回引擎（只写真正变了的槽，省点 SetIntValue 的开销）。
   const auto sync_start = Clock::now();
   // Full-width intD reads map directly to LocalMemory. Never write the
@@ -540,7 +535,7 @@ bool CallDLL(RLMachine& machine, int func, int a1, int a2, int a3, int a4) {
       SetD(machine, i, g_intd[i]);
   }
   // Yield only after the script's main simulation step has written back.
-  // Camera transforms and per-player trace.calls are part of the same step.
+  // Camera transforms and per-player calls are part of the same step.
   if (g_pace_updates && func == 31) {
     g_completed_update = true;
     machine.system().set_force_wait(true);
@@ -548,6 +543,8 @@ bool CallDLL(RLMachine& machine, int func, int a1, int a2, int a3, int a4) {
   ++trace.calls;
   trace.guest_time += guest_end - guest_start;
   trace.sync_time += (guest_start - sync_start) + (Clock::now() - guest_end);
+  // Report completed calls, so tick and timing counters cover the same window.
+  if (trace.calls == 2100) DumpFuncHistogram();
   return true;
 }
 
