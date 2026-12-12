@@ -57,6 +57,8 @@ static bool IsIntdSlotInjected(int slot) {
     if (g_bias_slot[i] == slot) return true;
   return false;
 }
+bool g_pace_updates = false;
+bool g_completed_update = false;
 bool g_tick31 = false;  // 试验开关：帧首替脚本补调 CallDLL(0,31)
 // pt00_intg_hack=0 时不在首次调用时预置 intG[1900]/[1901]（交给脚本自己置位）。
 bool g_intg_hack = true;
@@ -98,6 +100,13 @@ void Reset() {
 }
 
 void SetTraceCtx(bool on) { pt00_emu_set_trace_ctx(on ? 1 : 0, 800); }
+
+bool BeginScriptSlice(bool paced) {
+  const bool previous = g_completed_update;
+  g_completed_update = false;
+  g_pace_updates = paced;
+  return previous;
+}
 
 void SetTick31(bool on) { g_tick31 = on; }
 
@@ -525,6 +534,12 @@ bool CallDLL(RLMachine& machine, int func, int a1, int a2, int a3, int a4) {
     // 脚本下一帧再从错的值继续推进（例如棒角 [624] 会逐帧漂移）。
     if (g_intd[i] != bank[i] && !(inject && IsIntdSlotInjected(i)))
       SetD(machine, i, g_intd[i]);
+  }
+  // Yield only after the script's main simulation step has written back.
+  // Camera transforms and per-player calls are part of the same step.
+  if (g_pace_updates && func == 31) {
+    g_completed_update = true;
+    machine.system().set_force_wait(true);
   }
   ++calls;
   guest_time += guest_end - guest_start;

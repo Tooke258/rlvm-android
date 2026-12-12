@@ -2041,6 +2041,7 @@ void RunEngineOn(System& system,
   auto next_frame_deadline = std::chrono::steady_clock::now();
   rlvm_android::LogicClock logic_clock(diag.logic_hz, next_frame_deadline);
   int logic_ticks = 0;
+  pt00emu::BeginScriptSlice(false);
   // global memory 的定期落盘兜底（见下面循环里的说明）。
   unsigned int last_global_flush = system.event().GetTicks();
   std::string stop_reason = "instruction budget exhausted";
@@ -2357,8 +2358,15 @@ void RunEngineOn(System& system,
     // 只暂停字节码。输入、合成、音频和定期落盘照常执行。
     if (!input.OpeningActive()) {
       // 挂起会冻结游戏时间。单批指令的执行预算仍用真实经过的时间。
+      // PT00 yields at each simulation update. Give the following slice
+      // up to 3/4 of a tick (20 ms max) to reach the next update even on
+      // slower cores. Ordinary script slices retain their 10 ms budget.
+      const bool after_update = pt00emu::BeginScriptSlice(diag.logic_hz > 0);
+      const int budget_ms = after_update && diag.logic_hz > 0
+                                ? std::clamp(750 / diag.logic_hz, 10, 20)
+                                : 10;
       const auto slice_end = std::chrono::steady_clock::now() +
-                             std::chrono::milliseconds(10);
+                             std::chrono::milliseconds(budget_ms);
       do {
         machine.ExecuteNextInstruction();
         ++executed;
