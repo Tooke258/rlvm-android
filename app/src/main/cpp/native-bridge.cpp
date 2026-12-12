@@ -1324,14 +1324,25 @@ struct LbChildObj1058 : public RLOp_Void_2<IntConstant_T, IntConstant_T> {
   }
 };
 
-struct LbStub3 : public RLOp_Void_3<IntConstant_T, IntConstant_T, IntConstant_T> {
-  void operator()(RLMachine& machine, int a, int b, int c) {
-    static bool logged = false;
-    if (!logged) {
-      logged = true;
-      std::cout << "[lb-ext] obj(2:87):1002(父,子,值) not implemented yet"
-                << std::endl;
-    }
+// 2:87:1002 adds to the child object's base Y, independently of
+// AdjustVert. SEEN7500 resets the base position before each shadow shift.
+struct ChildAddY : RLOp_Void_3<IntConstant_T, IntConstant_T, IntConstant_T> {
+  void operator()(RLMachine& machine, int parent, int child, int dy) override {
+    if (!dy) return;
+    auto& graphics = machine.system().graphics();
+    auto& foreground = graphics.GetForegroundObjects();
+    if (parent < 0 || parent >= foreground.size() || !foreground.exists(parent))
+      return;
+    auto& group = foreground[parent];
+    if (!group.has_object_data()) return;
+    auto* layer = dynamic_cast<ParentGraphicsObjectData*>(&group.GetObjectData());
+    if (!layer) return;
+    auto& children = layer->objects();
+    if (child < 0 || child >= children.size() || !children.exists(child)) return;
+    auto& object = children[child];
+    // Match the original 32-bit addition without signed overflow.
+    object.SetY(static_cast<int>(static_cast<uint32_t>(object.y()) + dy));
+    graphics.mark_object_state_as_dirty();
   }
 };
 
@@ -1451,11 +1462,11 @@ struct ObjBtnSelect : public RLOp_Store_Void {
   int tree_dumps_ = 0;
 };
 
-// 上游没有的模块族 2:87（脚本用它设置「父对象的某个子对象」的状态）。
+// Child foreground relative positioning.
 class LbObjExtModule : public RLModule {
  public:
   LbObjExtModule() : RLModule("LbObjExt", 2, 87) {
-    AddOpcode(1002, 0, "childSetState", new LbStub3());
+    AddOpcode(1002, 0, "childAddY", new ChildAddY());
   }
 };
 
@@ -1680,7 +1691,7 @@ void RunEngineOn(System& system,
   AndroidRLMachine machine(system, archive);
   __android_log_print(ANDROID_LOG_INFO, kLogTag, "step: AddAllModules");
   AddAllModules(machine);
-  // 上游没有的模块族 2:87（LB 小游戏的「设子对象状态」），由平台层补上。
+  // Child foreground relative positioning (2:87).
   machine.AttachModule(new LbObjExtModule());
   const std::string baseball_disk = gameexe("DISKMARK").ToString("");
   const auto baseball = rlvm_android::BaseballOptionsFor(
