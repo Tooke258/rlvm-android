@@ -313,6 +313,18 @@ TEST_F(GraphicsObjectTest, objFgFreeAll) {
   EXPECT_TRUE(system.graphics().GetObject(1, 18).has_object_data());
 }
 
+TEST_F(GraphicsObjectTest, DisplayFinishesHiddenWithoutFade) {
+  rlmachine.AttachModule(new ObjFgModule);
+  GraphicsObject& obj = system.graphics().GetObject(0, 18);
+  obj.SetVisible(1);
+  rlmachine.Exe("objEveDisplay", 2,
+                TestMachine::Arg(18, 0, 0, 0, 0, 0, 0, 0, 0));
+  ASSERT_TRUE(obj.IsMutatorRunningMatching(-1, "objEveDisplay"));
+  obj.Execute(rlmachine);
+  EXPECT_FALSE(obj.visible());
+  EXPECT_FALSE(obj.IsMutatorRunningMatching(-1, "objEveDisplay"));
+}
+
 TEST_F(GraphicsObjectTest, ObjectMutatorCopy) {
   GraphicsObject obj;
   obj.SetX(50);

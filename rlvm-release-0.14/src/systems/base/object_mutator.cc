@@ -54,12 +54,24 @@ ObjectMutator::ObjectMutator(const ObjectMutator& mutator) = default;
 ObjectMutator::~ObjectMutator() {}
 
 bool ObjectMutator::operator()(RLMachine& machine, GraphicsObject& object) {
-  unsigned int ticks = machine.system().event().GetTicks();
-  if (ticks > (creation_time_ + delay_)) {
+  // Subtract before comparing so a millisecond counter wrap is harmless.
+  const unsigned int elapsed = machine.system().event().GetTicks() -
+                               static_cast<unsigned int>(creation_time_);
+  const long long active = static_cast<long long>(elapsed) - delay_;
+  if (active < 0) return false;
+
+  // DisplayMutator keeps the object visible during interpolation. Only its
+  // final setter applies the requested visibility, including zero-time hides.
+  const bool done = active >= duration_time_;
+  if (done) {
+    SetToEnd(machine, object);
+  } else {
+    if (active == 0) return false;
+    active_time_ = static_cast<int>(active);
     PerformSetting(machine, object);
-    machine.system().graphics().mark_object_state_as_dirty();
   }
-  return ticks > (creation_time_ + delay_ + duration_time_);
+  machine.system().graphics().mark_object_state_as_dirty();
+  return done;
 }
 
 bool ObjectMutator::OperationMatches(int repr, const std::string& name) const {
@@ -67,19 +79,8 @@ bool ObjectMutator::OperationMatches(int repr, const std::string& name) const {
 }
 
 int ObjectMutator::GetValueForTime(RLMachine& machine, int start, int end) {
-  unsigned int ticks = machine.system().event().GetTicks();
-  if (ticks < (creation_time_ + delay_)) {
-    return start;
-  } else if (ticks < (creation_time_ + delay_ + duration_time_)) {
-    return InterpolateBetween(creation_time_ + delay_,
-                              ticks,
-                              creation_time_ + delay_ + duration_time_,
-                              start,
-                              end,
-                              type_);
-  } else {
-    return end;
-  }
+  // Every property of a single animation tick uses the same clock sample.
+  return InterpolateBetween(0, active_time_, duration_time_, start, end, type_);
 }
 
 // -----------------------------------------------------------------------

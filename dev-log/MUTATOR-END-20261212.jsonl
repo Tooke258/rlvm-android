@@ -1,0 +1,1 @@
+{"content":"ObjectMutator 在完成时执行 SetToEnd，插值共用同一次采样。MSVC 宿主桩使用实际 DisplayMutator、ObjectMutator 与插值代码，延迟、零时长、结束边界、超时、时钟回绕、显示与隐藏 16 组从失败 14 组到全部通过。assembleDebug 成功。补充上游 GTest，未运行上游套件。","type":"verification","date":"2026-12-12"}

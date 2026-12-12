@@ -53,7 +53,7 @@ class ObjectMutator {
   // Returns true if this ObjectMutator is operating on |name|/|repr|.
   bool OperationMatches(int repr, const std::string& name) const;
 
-  // Called to end the mutation prematurely.
+  // Applies the final state on completion or an explicit early end.
   virtual void SetToEnd(RLMachine& machine, GraphicsObject& object) = 0;
 
   // Builds a copy of the ObjectMutator. Used during object promotion.
@@ -81,6 +81,7 @@ class ObjectMutator {
 
   // How long the mutation should go on.
   int duration_time_;
+  int active_time_ = 0;  // Sampled once before PerformSetting.
 
   // An optional duration after |creation_time_| where we don't do anything.
   int delay_;
