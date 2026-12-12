@@ -101,6 +101,8 @@ void Reset() {
 
 void SetTraceCtx(bool on) { pt00_emu_set_trace_ctx(on ? 1 : 0, 800); }
 
+bool CompletedPacedUpdate() { return g_completed_update; }
+
 bool BeginScriptSlice(bool paced) {
   const bool previous = g_completed_update;
   g_completed_update = false;

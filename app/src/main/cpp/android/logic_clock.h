@@ -13,6 +13,8 @@ class LogicClock {
   LogicClock(int hz, Clock::time_point start)
       : period_(hz > 0 ? 1000000000LL / hz : 0), next_(start) {}
 
+  Clock::time_point NextTick() const { return next_; }
+
   bool Tick(Clock::time_point now) {
     if (period_.count() == 0) return true;
     if (now < next_) return false;

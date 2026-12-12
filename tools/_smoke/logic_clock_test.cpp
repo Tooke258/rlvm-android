@@ -18,10 +18,13 @@ int main() {
   }
   LogicClock clock(10, start);
   assert(clock.Tick(start));
+  assert(clock.NextTick() == start + milliseconds(100));
   assert(!clock.Tick(start + milliseconds(99)));
+  assert(clock.NextTick() == start + milliseconds(100));
   assert(clock.Tick(start + milliseconds(100)));
   assert(clock.Tick(start + seconds(30)));
   assert(!clock.Tick(start + seconds(30)));
+  assert(clock.NextTick() == start + milliseconds(30100));
   assert(!clock.Tick(start + milliseconds(30099)));
   assert(clock.Tick(start + milliseconds(30100)));
   LogicClock unlimited(0, start);

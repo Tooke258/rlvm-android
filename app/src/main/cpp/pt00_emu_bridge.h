@@ -16,6 +16,7 @@ namespace pt00emu {
 // Engine thread only. When paced, finish the slice after the next PT00
 // update. Returns whether the previous slice ended on such an update.
 bool BeginScriptSlice(bool paced);
+bool CompletedPacedUpdate();
 
 // 返回 true 表示这次 CallDLL 已由执行器处理。
 bool CallDLL(RLMachine& machine, int func, int a1, int a2, int a3, int a4);

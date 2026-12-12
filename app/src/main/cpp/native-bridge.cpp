@@ -2152,7 +2152,17 @@ void RunEngineOn(System& system,
 
     // 仅渲染的轮次不能重复消费输入、推进诊断投球或执行脚本/DLL。
     // system.Run 本身只更新子系统，真正的字节码执行在本轮末尾。
-    if (!logic_due) continue;
+    if (!logic_due) {
+      // The first render-only iteration publishes the just-finished PT00
+      // update. Nothing advances until the next logic tick. Bound sleep
+      // for unusually low diagnostic rates and respect explicit frame_hz.
+      if (!diag.frame_hz && pt00emu::CompletedPacedUpdate()) {
+        const auto limit = std::chrono::steady_clock::now() +
+                           std::chrono::milliseconds(27);
+        std::this_thread::sleep_until(std::min(logic_clock.NextTick(), limit));
+      }
+      continue;
+    }
 
     // 上游在遇到长操作时只跳出**内层**时间片（把控制权让给这一帧），
     // 外层循环继续推进——长操作本身由后续的 ExecuteNextInstruction 轮询。

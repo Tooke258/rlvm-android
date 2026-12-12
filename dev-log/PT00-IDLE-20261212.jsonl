@@ -1,0 +1,1 @@
+{"content":"完成一次节拍控制的 PT00 主推进后保留首次纯渲染，等待到下一逻辑时刻，最长 27ms。显式 frame_hz 不受影响。MSVC logic_clock_test 和 assembleDebug 通过，三 ABI 六个优化文件编译参数核验通过，已安装 Test，用户要求停止 ADB 改做静态分析，未测实际速度与画面。","date":"2026-12-12","type":"verification"}
