@@ -73,6 +73,8 @@ class AnmGraphicsObjectData : public GraphicsObjectData {
  private:
   // Advance the position in the animation.
   void AdvanceFrame();
+  void SelectFrame(int set, int list, int position);
+  void LoopAnimation() override;
 
   struct Frame {
     int src_x1, src_y1;
@@ -103,19 +105,13 @@ class AnmGraphicsObjectData : public GraphicsObjectData {
   // The image the above coordinates map into.
   std::shared_ptr<const Surface> image_;
 
-  bool currently_playing_;
-
+  // Positions belong to this instance. Iterators would still point into the
+  // source object's vectors after cloning a playing background into the foreground.
   int current_set_;
-
-  std::vector<int>::const_iterator cur_frame_set_;
-  std::vector<int>::const_iterator cur_frame_set_end_;
-
-  std::vector<int>::const_iterator cur_frame_;
-  std::vector<int>::const_iterator cur_frame_end_;
-
-  int current_frame_;
-
-  unsigned int time_at_last_frame_change_;
+  int list_index_ = 0;
+  int frame_index_ = 0;
+  int current_frame_ = -1;
+  unsigned int time_at_last_frame_change_ = 0;
 
   friend class boost::serialization::access;
   template <class Archive>

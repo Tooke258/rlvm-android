@@ -36,7 +36,7 @@
 #include "machine/serialization.h"
 #include "systems/base/anm_graphics_object_data.h"
 
-#include <iterator>
+#include <algorithm>
 #include <fstream>
 #include <string>
 #include <sstream>
@@ -200,35 +200,41 @@ bool AnmGraphicsObjectData::IsAnimation() const {
   return true;
 }
 
+void AnmGraphicsObjectData::SelectFrame(int set, int list, int position) {
+  const int list_id = animation_set_.at(set).at(list);
+  const int frame = framelist_.at(list_id).at(position);
+  (void)frames.at(frame);  // Validate all indices before changing playback state.
+  current_set_ = set;
+  list_index_ = list;
+  frame_index_ = position;
+  current_frame_ = frame;
+}
+
 void AnmGraphicsObjectData::AdvanceFrame() {
-  // Do things that advance the state
-  int time_since_last_frame_change =
-      system_.event().GetTicks() - time_at_last_frame_change_;
-  bool done = false;
+  const unsigned int now = system_.event().GetTicks();
+  const auto& lists = animation_set_.at(current_set_);
+  while (true) {
+    const unsigned int period = std::max(1, frames.at(current_frame_).time);
+    if (now - time_at_last_frame_change_ < period) return;
+    time_at_last_frame_change_ += period;
+    system_.graphics().MarkScreenAsDirty(GUT_DISPLAY_OBJ);
 
-  while (is_currently_playing() && !done) {
-    if (time_since_last_frame_change > frames[current_frame_].time) {
-      time_since_last_frame_change -= frames[current_frame_].time;
-      time_at_last_frame_change_ += frames[current_frame_].time;
-      system_.graphics().MarkScreenAsDirty(GUT_DISPLAY_OBJ);
-
-      cur_frame_++;
-      if (cur_frame_ == cur_frame_end_) {
-        cur_frame_set_++;
-        if (cur_frame_set_ == cur_frame_set_end_) {
-          set_is_currently_playing(false);
-        } else {
-          cur_frame_ = framelist_.at(*cur_frame_set_).begin();
-          cur_frame_end_ = framelist_.at(*cur_frame_set_).end();
-          current_frame_ = *cur_frame_;
-        }
-      } else {
-        current_frame_ = *cur_frame_;
-      }
+    const auto& list = framelist_.at(lists.at(list_index_));
+    if (static_cast<size_t>(frame_index_ + 1) < list.size()) {
+      SelectFrame(current_set_, list_index_, frame_index_ + 1);
+    } else if (static_cast<size_t>(list_index_ + 1) < lists.size()) {
+      SelectFrame(current_set_, list_index_ + 1, 0);
     } else {
-      done = true;
+      // Keep the last valid position for save/clone. AFTER_CLEAR can delete us.
+      EndAnimation();
+      return;
     }
   }
+}
+
+void AnmGraphicsObjectData::LoopAnimation() {
+  SelectFrame(current_set_, 0, 0);
+  time_at_last_frame_change_ = system_.event().GetTicks();
 }
 
 // I am not entirely sure these methods even make sense given the
@@ -250,15 +256,9 @@ GraphicsObjectData* AnmGraphicsObjectData::Clone() const {
 }
 
 void AnmGraphicsObjectData::PlaySet(int set) {
+  SelectFrame(set, 0, 0);
   set_is_currently_playing(true);
   time_at_last_frame_change_ = system_.event().GetTicks();
-
-  cur_frame_set_ = animation_set_.at(set).begin();
-  cur_frame_set_end_ = animation_set_.at(set).end();
-  cur_frame_ = framelist_.at(*cur_frame_set_).begin();
-  cur_frame_end_ = framelist_.at(*cur_frame_set_).end();
-  current_frame_ = *cur_frame_;
-
   system_.graphics().MarkScreenAsDirty(GUT_DISPLAY_OBJ);
 }
 
@@ -303,34 +303,27 @@ void AnmGraphicsObjectData::load(Archive& ar, unsigned int version) {
   // Reconstruct the ANM data from whatever file was linked.
   LoadAnmFile();
 
-  // Now load the rest of the data.
-  ar& currently_playing_& current_set_;
-
-  // Reconstruct the cur_* variables from their
-  int cur_frame_set, current_frame;
-  ar& cur_frame_set& current_frame;
-
-  cur_frame_set_ = animation_set_.at(current_set_).begin();
-  advance(cur_frame_set_, cur_frame_set);
-  cur_frame_set_end_ = animation_set_.at(current_set_).end();
-
-  cur_frame_ = framelist_.at(*cur_frame_set_).begin();
-  advance(cur_frame_, current_frame);
-  cur_frame_end_ = framelist_.at(*cur_frame_set_).end();
+  // The archive contains a redundant legacy bool. Playback is already
+  // restored by GraphicsObjectData, so do not trust the old shadow field.
+  bool legacy_playing;
+  int set, list, position;
+  ar& legacy_playing& set& list& position;
+  if (set == -1) {
+    current_set_ = current_frame_ = -1;
+    list_index_ = frame_index_ = 0;
+    set_is_currently_playing(false);
+  } else {
+    SelectFrame(set, list, position);
+  }
+  time_at_last_frame_change_ = system_.event().GetTicks();
+  system_.graphics().MarkScreenAsDirty(GUT_DISPLAY_OBJ);
 }
 
 template <class Archive>
 void AnmGraphicsObjectData::save(Archive& ar, unsigned int version) const {
   ar& boost::serialization::base_object<GraphicsObjectData>(*this);
-  ar& filename_& currently_playing_& current_set_;
-
-  // Figure out what set we're playing, which
-  int cur_frame_set =
-      distance(animation_set_.at(current_set_).begin(), cur_frame_set_);
-  int current_frame =
-      distance(framelist_.at(*cur_frame_set_).begin(), cur_frame_);
-
-  ar& cur_frame_set& current_frame;
+  const bool playing = is_currently_playing();
+  ar& filename_& playing& current_set_& list_index_& frame_index_;
 }
 
 // -----------------------------------------------------------------------
