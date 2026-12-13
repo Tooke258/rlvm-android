@@ -519,6 +519,7 @@ target_link_libraries(rlvm
     pt00_emu                    # PT00 小游戏：原版 DLL 执行器（见上）
     ${log_lib}
     ${android_lib}
+    jnigraphics                 # AImageDecoder (API 30+)
     mediandk                    # v0.2.3 影片解码探针用的 AMediaCodec
     ${z_lib}
     ${aaudio_lib}

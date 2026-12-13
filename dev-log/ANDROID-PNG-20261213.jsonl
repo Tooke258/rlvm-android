@@ -1,0 +1,1 @@
+{"date":"2026-12-13","content":"加入资源缓存、对象和背景候选。省略扩展名时保持 G00/PDT 优先，显式 PNG 按名选取。PNG 签名分流到 AImageDecoder，直接写入非预乘 RGBA，32 Mi 像素上限，整图单区域。离线 assembleDebug 成功，三个 ABI 检查 libjnigraphics 链接。提取 FindFile 做 MSVC 模拟缓存查找测试通过。未真机运行解码器。","type":"verification"}

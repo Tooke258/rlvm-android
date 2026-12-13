@@ -981,7 +981,8 @@ GraphicsObjectData* GraphicsSystem::BuildObjOfFile(
   }
 
   string file_str = full_path.string();
-  if (iends_with(file_str, "g00") || iends_with(file_str, "pdt")) {
+  if (iends_with(file_str, "g00") || iends_with(file_str, "pdt") ||
+      iends_with(file_str, "png")) {
     return new GraphicsObjectOfFile(system(), filename);
   } else if (iends_with(file_str, "anm")) {
     return new AnmGraphicsObjectData(system(), filename);

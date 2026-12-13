@@ -140,6 +140,8 @@ class AndroidSurface : public Surface {
   // 用一段 RGBA8888 数据（宽*高*4 字节）替换像素内容。
   // 图像解码器（xclannad 的 GRPCONV）输出的正是这个布局。
   void SetPixelsFromRGBA(const void* rgba);
+  static std::shared_ptr<AndroidSurface> DecodePng(
+      const std::vector<char>& data, AndroidGraphicsSystem* owner);
 
   // 把一个 8 位灰度覆盖度位图（字形）以给定颜色混合到 (x, y)。
   // 用于文字渲染；刻意不依赖 font_engine，保持图形层独立。

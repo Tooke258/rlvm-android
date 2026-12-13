@@ -6,6 +6,8 @@
 #include <mutex>
 #include <vector>
 
+#include <android/bitmap.h>
+#include <android/imagedecoder.h>
 #include <android/log.h>
 #include <unistd.h>
 
@@ -145,6 +147,37 @@ const Surface::GrpRect& AndroidSurface::GetPattern(int patt_no) const {
 
 bool AndroidSurface::Contains(int x, int y) const {
   return x >= 0 && y >= 0 && x < size_.width() && y < size_.height();
+}
+
+std::shared_ptr<AndroidSurface> AndroidSurface::DecodePng(
+    const std::vector<char>& data, AndroidGraphicsSystem* owner) {
+  AImageDecoder* raw = nullptr;
+  if (AImageDecoder_createFromBuffer(data.data(), data.size(), &raw) !=
+      ANDROID_IMAGE_DECODER_SUCCESS)
+    throw SystemError("Cannot open PNG image");
+  std::unique_ptr<AImageDecoder, decltype(&AImageDecoder_delete)> decoder(
+      raw, AImageDecoder_delete);
+  const auto* header = AImageDecoder_getHeaderInfo(raw);
+  const int width = AImageDecoderHeaderInfo_getWidth(header);
+  const int height = AImageDecoderHeaderInfo_getHeight(header);
+  // Bound the decoded allocation on both 32-bit and 64-bit builds.
+  if (width <= 0 || height <= 0 || int64_t(width) * height > 32 * 1024 * 1024)
+    throw SystemError("Invalid or oversized PNG image");
+  if (AImageDecoder_setAndroidBitmapFormat(raw, ANDROID_BITMAP_FORMAT_RGBA_8888) !=
+          ANDROID_IMAGE_DECODER_SUCCESS ||
+      AImageDecoder_setUnpremultipliedRequired(raw, true) !=
+          ANDROID_IMAGE_DECODER_SUCCESS)
+    throw SystemError("Cannot configure straight RGBA for PNG");
+  auto surface = std::make_shared<AndroidSurface>(Size(width, height), owner);
+  if (AImageDecoder_decodeImage(raw, surface->pixels_.data(),
+                                size_t(width) * sizeof(uint32_t),
+                                surface->pixels_.size() * sizeof(uint32_t)) !=
+      ANDROID_IMAGE_DECODER_SUCCESS)
+    throw SystemError("Cannot decode PNG image");
+  surface->ComputeExactContentBounds();
+  surface->SetIsMask(!surface->pixels_opaque());
+  surface->SetRegionTable({});
+  return surface;
 }
 
 void AndroidSurface::SetPixelsFromRGBA(const void* rgba) {
@@ -774,8 +807,16 @@ std::shared_ptr<const Surface> AndroidGraphicsSystem::LoadSurfaceFromFile(
     throw rlvm::Exception("Image file is too small: " + file_id.string());
   }
 
-  // 3) 交给 xclannad 的解码器。AssignConverter 按**内容**分发（PDT / BMP / G00），
-  //    与扩展名无关；PNG 与 JPEG 需要 libpng/libjpeg，本移植未启用。
+  // Detect by content, including PNG replacements named *.g00.
+  constexpr unsigned char signature[] = {137, 80, 78, 71, 13, 10, 26, 10};
+  if (std::memcmp(data.data(), signature, sizeof(signature)) == 0) {
+    auto surface = AndroidSurface::DecodePng(data, this);
+    surface->SetNotice(rlvm_android::ClassifyPtUiAsset(short_filename) ==
+                       rlvm_android::PtUiAsset::Notice);
+    return surface;
+  }
+
+  // PDT, BMP and G00 use xclannad's BGRA decoder.
   std::unique_ptr<GRPCONV> converter(
       GRPCONV::AssignConverter(data.data(), static_cast<int>(data.size()),
                                short_filename.c_str()));

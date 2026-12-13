@@ -68,7 +68,7 @@ namespace {
 
 const std::vector<std::string> ALL_FILETYPES = {"g00", "pdt", "anm", "gan",
                                                 "hik", "wav", "ogg", "nwa",
-                                                "mp3", "ovk", "koe", "nwk"};
+                                                "mp3", "ovk", "koe", "nwk", "png"};
 
 struct LoadingGameFromStream : public LoadGameLongOperation {
   LoadingGameFromStream(RLMachine& machine,
@@ -89,12 +89,12 @@ struct LoadingGameFromStream : public LoadGameLongOperation {
 }  // namespace
 
 // I assume GAN files can't go through the OBJ_FILETYPES path.
-const std::vector<std::string> OBJ_FILETYPES = {"anm", "g00", "pdt"};
-const std::vector<std::string> IMAGE_FILETYPES = {"g00", "pdt"};
+const std::vector<std::string> OBJ_FILETYPES = {"anm", "g00", "pdt", "png"};
+const std::vector<std::string> IMAGE_FILETYPES = {"g00", "pdt", "png"};
 const std::vector<std::string> PDT_IMAGE_FILETYPES = {"pdt"};
 const std::vector<std::string> GAN_FILETYPES = {"gan"};
 const std::vector<std::string> ANM_FILETYPES = {"anm"};
-const std::vector<std::string> HIK_FILETYPES = {"hik", "g00", "pdt"};
+const std::vector<std::string> HIK_FILETYPES = {"hik", "g00", "pdt", "png"};
 const std::vector<std::string> SOUND_FILETYPES = {"wav", "ogg", "nwa", "mp3"};
 const std::vector<std::string> KOE_ARCHIVE_FILETYPES = {"ovk", "koe", "nwk"};
 const std::vector<std::string> KOE_LOOSE_FILETYPES = {"ogg"};
@@ -345,10 +345,17 @@ boost::filesystem::path System::FindFile(
   std::string lower_name =
       string(file_name.begin(), find(file_name.begin(), file_name.end(), '?'));
   to_lower(lower_name);
+  // Script names normally omit the extension. An explicit PNG request
+  // selects that file even if there is a G00 with the same stem.
+  const bool explicit_png = lower_name.size() > 4 &&
+      lower_name.compare(lower_name.size() - 4, 4, ".png") == 0 &&
+      find(extensions.begin(), extensions.end(), "png") != extensions.end();
+  if (explicit_png) lower_name.resize(lower_name.size() - 4);
 
   std::pair<FileSystemCache::const_iterator, FileSystemCache::const_iterator>
       ret = filesystem_cache_.equal_range(lower_name);
   for (const std::string& extension : extensions) {
+    if (explicit_png && extension != "png") continue;
     for (FileSystemCache::const_iterator it = ret.first; it != ret.second;
          ++it) {
       if (extension == it->second.first) {
