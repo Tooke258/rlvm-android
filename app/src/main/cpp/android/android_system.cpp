@@ -445,6 +445,10 @@ int AndroidTextSystem::GetCharWidth(int size, uint16_t codepoint) {
 
 void AndroidTextWindow::Execute() {
   TextWindow::Execute();
+  UpdateWindowAnimation();
+}
+
+void AndroidTextWindow::UpdateWindowAnimation() {
   if (!animation_.NeedsUpdate(is_visible())) return;
   const auto& text = static_cast<AndroidTextSystem&>(system().text());
   if (animation_.Update(is_visible(), system().event().GetTicks(),
@@ -453,6 +457,9 @@ void AndroidTextWindow::Execute() {
 }
 
 void AndroidTextWindow::Render(std::ostream* tree) {
+  // A Grp snapshot can precede the next Execute. Synchronize only the
+  // target here so both snapshots within one tick use the same opacity.
+  if (animation_.TargetChanged(is_visible())) UpdateWindowAnimation();
   if (!animation_.Active()) {
     TextWindow::Render(tree);
     return;

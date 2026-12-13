@@ -203,6 +203,7 @@ class AndroidTextWindow : public TextWindow {
   void ClearWin() override;
 
  private:
+  void UpdateWindowAnimation();
   rlvm_android::WindowAnimation animation_;
   std::shared_ptr<Surface> text_surface_;
   std::shared_ptr<Surface> name_surface_;

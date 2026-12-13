@@ -29,7 +29,21 @@ int main() {
   assert(anim.opacity() == 127);
   anim.Update(true, 1, true, true);
   assert(anim.opacity() == 255 && !anim.Active());
-  anim.close = {0, 300};
+  // A snapshot observes the new target before the next logic tick.
+  assert(anim.TargetChanged(false));
   anim.Update(false, 2, true, false);
+  assert(!anim.TargetChanged(false) && anim.opacity() == 255);
+  anim.Update(false, 152, true, false);
+  assert(anim.opacity() == 128);
+  anim.Update(true, 152, true, false);
+  assert(anim.opacity() == 128 && anim.Active());
+  anim.Update(true, 302, true, false);
+  assert(anim.opacity() == 255 && !anim.Active());
+  // Cancel a close before any pixel has faded.
+  anim.Update(false, 303, true, false);
+  anim.Update(true, 303, true, false);
+  assert(anim.opacity() == 255 && !anim.Active());
+  anim.close = {0, 300};
+  anim.Update(false, 304, true, false);
   assert(!anim.Active() && !anim.opacity());
 }
