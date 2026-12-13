@@ -27,6 +27,20 @@ inline uint32_t SourceOver(uint32_t src, uint32_t dst, unsigned effective_alpha)
          (((sum + 127) / 255) << 24);
 }
 
+// objColour mixes RGB only. The original sprite still supplies coverage,
+// and the object's opacity is applied separately by SourceOver.
+inline uint32_t ObjectColour(uint32_t src, uint32_t colour) {
+  const unsigned level = colour >> 24;
+  if (!level) return src;
+  const uint32_t coverage = src & 0xff000000u;
+  if (level == 255) return coverage | (colour & 0x00ffffffu);
+  auto channel = [&](int shift) {
+    return (((src >> shift) & 255) * (255 - level) +
+            ((colour >> shift) & 255) * level + 127) / 255;
+  };
+  return coverage | channel(0) | (channel(8) << 8) | (channel(16) << 16);
+}
+
 // A raw RGBA copy may introduce transparent holes. Source-over can never
 // make an opaque destination translucent.
 inline bool OpaqueAfterBlit(bool dst_opaque, bool src_opaque, bool raw_copy,

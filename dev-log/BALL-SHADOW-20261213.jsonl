@@ -1,0 +1,1 @@
+{"content":"LBEX 202/2、204/1、204/5、204/6 复用 PT_BALL01 并调用 objColour 黑色。Android 采样按 SDL object.frag 混合 RGB 并保留像素覆盖率，修复正向缩放截取左上角。MSVC pixel_alpha_test、mirrored_object_test、离线 assembleDebug 通过。未安装或真机验证。","date":"2026-12-13","type":"verification"}

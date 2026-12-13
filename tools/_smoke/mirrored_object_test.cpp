@@ -20,6 +20,16 @@ int main() {
                            right == 470 ? 38 : 0));
   }
 
+  // A ball shadow at 80% scale with the left edge clipped.
+  pixels = 0;
+  DrawMirroredPixels(Rect::REC(10, 0, 10, 10), Rect::REC(-2, 0, 8, 8),
+                     Rect::REC(0, 0, 6, 8), Size(20, 10), Size(8, 8),
+      [&](int x, int y, int sx, int sy) {
+        assert(sx == 10 + (x + 2) * 10 / 8 && sy == y * 10 / 8);
+        ++pixels;
+      });
+  assert(pixels == 48);
+
   // Double flip at 2x, partially off screen. Sampling stays anchored.
   pixels = 0;
   DrawMirroredPixels(Rect::REC(0, 0, 2, 2), Rect::REC(3, 3, -4, -4),

@@ -168,9 +168,11 @@ void GraphicsObjectData::Render(const GraphicsObject& go,
     }
 
 #ifdef __ANDROID__
-    if (mirrored) {
+    // A reduced sprite needs the entire pattern, not a top-left crop.
+    if (directed_dst.width() != pattern.width() ||
+        directed_dst.height() != pattern.height()) {
       if (auto android = dynamic_cast<const AndroidSurface*>(surface.get())) {
-        android->RenderMirroredObject(pattern, directed_dst, dst, alpha);
+        android->RenderSampledObject(go, pattern, directed_dst, dst, alpha);
         return;
       }
     }

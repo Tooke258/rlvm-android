@@ -19,6 +19,7 @@
 #include "android/pt_ui_asset.h"
 #include "android/font_engine.h"
 #include "systems/base/colour.h"
+#include "systems/base/graphics_object.h"
 #include "systems/base/system.h"
 #include "systems/base/system_error.h"
 #include "utilities/exception.h"
@@ -644,35 +645,39 @@ void AndroidSurface::RenderToScreen(const Rect& src, const Rect& dst,
   BlitToSurface(*target, src, dst, average, true);
 }
 
-void AndroidSurface::RenderMirroredObject(const Rect& src, const Rect& dst,
-                                          const Rect& clip, int alpha) const {
+void AndroidSurface::RenderSampledObject(const GraphicsObject& object,
+                                         const Rect& src, const Rect& dst,
+                                         const Rect& clip, int alpha) const {
   if (!owner_ || (is_notice_ && owner_->notices_muted()) || alpha <= 0) return;
   auto target = owner_->frame_buffer();
   if (!target) return;
   const Size screen = target->GetSize();
   const int opacity = Clamp255(alpha);
   target->ExtendContentBounds(clip.x(), clip.y(), clip.width(), clip.height());
+  const auto& col = object.colour();
+  const uint32_t colour = PackRGBA(Clamp255(col.r()), Clamp255(col.g()),
+                                   Clamp255(col.b()), Clamp255(col.a()));
   rlvm_android::DrawMirroredPixels(
       src, dst, clip, size_, screen, [&](int x, int y, int sx, int sy) {
         const uint32_t s = pixels_[static_cast<size_t>(sy) * size_.width() + sx];
         const int a = AlphaOf(s) * opacity / 255;
         if (!a) return;
         uint32_t& d = target->pixels_[static_cast<size_t>(y) * screen.width() + x];
-        if (a == 255) {
-          d = s;
-          return;
-        }
-        d = rlvm_android::SourceOver(s, d, a);
+        const auto pixel = rlvm_android::ObjectColour(s, colour);
+        d = a == 255 ? pixel : rlvm_android::SourceOver(pixel, d, a);
       });
 }
 
-void AndroidSurface::RenderToScreenAsObject(const GraphicsObject& /*rp*/,
+void AndroidSurface::RenderToScreenAsObject(const GraphicsObject& rp,
                                             const Rect& src, const Rect& dst,
                                             int alpha) const {
   if (!owner_ || (is_notice_ && owner_->notices_muted())) return;
   std::shared_ptr<AndroidSurface> target = owner_->frame_buffer();
   if (!target) return;
-  // 近似实现：暂不应用对象自身的色调/亮度调制，只做带 alpha 的合成。
+  if (rp.colour().a() > 0) {
+    RenderSampledObject(rp, src, dst, dst, alpha);
+    return;
+  }
   BlitToSurface(*target, src, dst, alpha, true);
 }
 

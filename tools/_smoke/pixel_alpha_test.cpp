@@ -7,6 +7,16 @@ using namespace rlvm_android;
 
 int main() {
   constexpr uint32_t bg = 0xffe08020u;
+  // PT_BALL01: the shadow uses the same GAN, black at level 255 and
+  // object opacity 80. Its transparent edge must not become a black box.
+  constexpr uint32_t black = 0xff000000u;
+  assert(ObjectColour(0xfffefdfcu, black) == black);
+  assert(ObjectColour(0x80ffffffu, black) == 0x80000000u);
+  assert(ObjectColour(0x00ffffffu, black) == 0);
+  assert(ObjectColour(0x80402010u, 0x00ffffffu) == 0x80402010u);
+  assert(ObjectColour(0x800000ffu, 0x80ff0000u) == 0x8080007fu);
+  assert(SourceOver(ObjectColour(0xffffffffu, black), 0xffffffffu, 80) ==
+         0xffafafafu);
   // PT_REST_NUM00: a raw RGBA copy into a whole digit canvas is not
   // evidence that every pixel in that canvas is opaque.
   assert(!OpaqueAfterBlit(false, false, true, true, true));
