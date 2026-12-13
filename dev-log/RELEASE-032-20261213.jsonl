@@ -1,0 +1,1 @@
+{"content":"左键沿用鼠标按钮 1，版本 9。assembleDebug 和手机测试版更新成功。离线缺 lint 依赖，联网 assembleRelease 含 lintVitalRelease 成功。正式版 apksigner 验证通过，证书与手机正式版一致，包名 org.rlvm.android，arm64-v8a 和 armeabi-v7a。","date":"2026-12-13","type":"verification"}

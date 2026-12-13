@@ -5,7 +5,9 @@
 
 ## 版本 / 下载
 
-**最新：`v0.3.1`**（`versionCode 8`）——<https://github.com/Tooke258/rlvm-android/releases>
+**最新：`v0.3.2`**（`versionCode 9`）——<https://github.com/Tooke258/rlvm-android/releases>
+
+本版改进棒球小游戏的渲染和输入、对话框动画及开场影片同步。详见[更新说明](docs/RELEASE-NOTES-v0.3.2.md)。
 
 > `v0.3.1` 修了 v0.3.0 的一个音频回归：**BGM 每次换曲只播两秒就被截断**
 > （换曲时没清掉上一首留下的"到点真停"），并去掉了输入面板里与「Ctrl」重复的「加速」按钮。

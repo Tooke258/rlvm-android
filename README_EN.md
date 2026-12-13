@@ -7,8 +7,10 @@ This is the English translation of [README.md](README.md).
 
 ## Version / releases
 
-**Latest: `v0.3.1`** (`versionCode 8`) —
+**Latest: `v0.3.2`** (`versionCode 9`) —
 <https://github.com/Tooke258/rlvm-android/releases>
+
+This release improves baseball rendering and controls, dialogue transitions, and opening movie synchronization. See the [release notes](docs/RELEASE-NOTES-v0.3.2.md).
 
 > `v0.3.1` fixes an audio regression introduced in v0.3.0: **BGM was cut off ~2 s after
 > every track change** (the previous track's "stop when faded" deadline was never cleared
