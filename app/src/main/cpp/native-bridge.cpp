@@ -1167,6 +1167,14 @@ class RefreshWaitLongOp : public LongOperation {
 };
 
 // Sys460/461 overload 1 applies to all windows, including future ones.
+struct SetWindowPolicy : RLOp_Void_Void {
+  explicit SetWindowPolicy(int opcode) : opcode_(opcode) {}
+  void operator()(RLMachine& machine) override {
+    machine.system().text().window_policy().Set(opcode_);
+  }
+  int opcode_;
+};
+
 struct SetWindowAnimations : RLOp_Void_Void {
   explicit SetWindowAnimations(bool enabled) : enabled_(enabled) {}
   void operator()(RLMachine& machine) override {
@@ -1499,14 +1507,8 @@ class AndroidRLMachine : public RLMachine {
       module->AddOpcode(150, 0, "clearKeyEvents", new ScriptInputOp(150, diag_));
       module->AddOpcode(151, 0, "getKeyEvents", new ScriptInputOp(151, diag_));
       module->AddOpcode(152, 0, "getKeyState", new ScriptInputOp(152, diag_));
-      module->AddOpcode(210, 0, "lb_ignore_210",
-                        new LbIgnoreRawArgs(4, 210, "Sys210"));
-      module->AddOpcode(211, 0, "lb_ignore_211",
-                        new LbIgnoreRawArgs(4, 211, "Sys211"));
-      module->AddOpcode(215, 0, "lb_ignore_215",
-                        new LbIgnoreRawArgs(4, 215, "Sys215"));
-      module->AddOpcode(216, 0, "lb_ignore_216",
-                        new LbIgnoreRawArgs(4, 216, "Sys216"));
+      for (int opcode : {210, 211, 215, 216})
+        module->AddOpcode(opcode, 0, "SetWindowPolicy", new SetWindowPolicy(opcode));
       module->AddOpcode(436, 0, "lb_ignore_436",
                         new LbIgnoreRawArgs(4, 436, "Sys436"));
       module->AddOpcode(441, 0, "lb_ignore_441",

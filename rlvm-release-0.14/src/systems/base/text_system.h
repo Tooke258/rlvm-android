@@ -40,6 +40,7 @@
 
 #include "machine/long_operation.h"
 #include "systems/base/event_listener.h"
+#include "systems/base/window_policy.h"
 
 class Gameexe;
 class Memory;
@@ -104,6 +105,7 @@ class TextSystem : public EventListener {
 
   void Render(std::ostream* tree);
   void HideTextWindow(int win_number);
+  WindowPolicy& window_policy() { return window_policy_; }
   void HideAllTextWindows();
   void HideAllTextWindowsExcept(int i);
   void ShowTextWindow(int win_number);
@@ -342,6 +344,8 @@ class TextSystem : public EventListener {
 
   // Our parent system object.
   System& system_;
+  WindowPolicy window_policy_;
+  WindowPolicy initial_window_policy_;
 
   // This state can change after the last savepoint marker. These are the
   // values that should be saved to disk.

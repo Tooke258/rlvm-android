@@ -119,6 +119,9 @@ TextSystem::TextSystem(System& system, Gameexe& gexe)
       kidoku_read_(false),
       in_selection_mode_(false),
       system_(system) {
+  window_policy_.waip_close = gexe("WAIP_WINDOWCLOSE").ToInt(1) != 0;
+  window_policy_.grpcom_close = gexe("GRPCOM_WINDOWCLOSE").ToInt(1) != 0;
+  initial_window_policy_ = window_policy_;
   GameexeInterpretObject ctrl_use(gexe("CTRL_USE"));
   if (ctrl_use.Exists())
     ctrl_key_skip_ = ctrl_use;
@@ -777,6 +780,7 @@ std::shared_ptr<Surface> TextSystem::RenderText(const std::string& utf8str,
 }
 
 void TextSystem::Reset() {
+  window_policy_ = initial_window_policy_;
   is_reading_backlog_ = false;
   script_message_no_wait_ = false;
 

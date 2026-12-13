@@ -181,14 +181,6 @@ void performEffect(RLMachine& machine,
   }
 }
 
-// We don't hide text windows when replaying the stack because hiding the
-// window won't be undone like it normally is!
-void performHideAllTextWindows(RLMachine& machine) {
-  if (!machine.replaying_graphics_stack()) {
-    machine.system().text().HideAllTextWindows();
-  }
-}
-
 // Common code to all the openBg commands.
 void OpenBgPrelude(RLMachine& machine, const std::string& filename) {
   if (!boost::starts_with(filename, "?")) {
@@ -460,7 +452,6 @@ struct open_1
 
     std::shared_ptr<Surface> after = graphics.RenderToSurface();
     performEffect(machine, after, before, effectNum);
-    performHideAllTextWindows(machine);
   }
 };
 
@@ -505,7 +496,6 @@ struct open_3 : public RLOp_Void_5<StrConstant_T,
 
     std::shared_ptr<Surface> after = graphics.RenderToSurface();
     performEffect(machine, after, before, effectNum);
-    performHideAllTextWindows(machine);
   }
 };
 
@@ -584,7 +574,6 @@ struct open_4 : public RLOp_Void_13<StrConstant_T,
                   a,
                   b,
                   c);
-    performHideAllTextWindows(machine);
   }
 };
 
@@ -608,7 +597,6 @@ struct openBg_1
 
     std::shared_ptr<Surface> after = graphics.RenderToSurface();
     performEffect(machine, after, before, effectNum);
-    performHideAllTextWindows(machine);
   }
 };
 
@@ -647,7 +635,6 @@ struct openBg_3 : public RLOp_Void_5<StrConstant_T,
 
     std::shared_ptr<Surface> after = graphics.RenderToSurface();
     performEffect(machine, after, before, effectNum);
-    performHideAllTextWindows(machine);
   }
 };
 
@@ -721,7 +708,6 @@ struct openBg_4 : public RLOp_Void_13<StrConstant_T,
                   a,
                   b,
                   c);
-    performHideAllTextWindows(machine);
   }
 };
 
@@ -1174,7 +1160,15 @@ class GrpStackAdapter : public RLOp_SpecialCase {
   explicit GrpStackAdapter(RLOperation* in) : operation(in) {}
 
   void operator()(RLMachine& machine, const libreallive::CommandElement& ff) {
+    // Bgr also uses this adapter. Replaying a graphics stack must not
+    // mutate the restored text windows.
+    const bool live_grp = ff.module() == 33 && !machine.replaying_graphics_stack();
+    auto& text = machine.system().text();
+    if (live_grp && text.window_policy().CloseBefore(ff.opcode()))
+      text.HideAllTextWindows();
     operation->DispatchFunction(machine, ff);
+    if (live_grp && text.window_policy().CloseAfter(ff.opcode()))
+      text.HideAllTextWindows();
 
     // Record this command's reallive bytecode form onto the graphics stack.
     machine.system().graphics().AddGraphicsStackCommand(
