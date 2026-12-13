@@ -1166,6 +1166,15 @@ class RefreshWaitLongOp : public LongOperation {
   unsigned int start_;
 };
 
+// Sys460/461 overload 1 applies to all windows, including future ones.
+struct SetWindowAnimations : RLOp_Void_Void {
+  explicit SetWindowAnimations(bool enabled) : enabled_(enabled) {}
+  void operator()(RLMachine& machine) override {
+    static_cast<AndroidTextSystem&>(machine.system().text()).SetWindowAnimations(enabled_);
+  }
+  bool enabled_;
+};
+
 struct RefreshWaitOp : public RLOp_Void_Void {
   void operator()(RLMachine& machine) override {
     const unsigned int now = machine.system().event().GetTicks();
@@ -1485,6 +1494,8 @@ class AndroidRLMachine : public RLMachine {
       module->AddOpcode(201, 0, "mem201", new Mem201());
     } else if (module != nullptr && module->module_type() == 1 &&
                module->module_number() == 4) {
+      module->AddOpcode(460, 1, "EnableWindowAnmAll", new SetWindowAnimations(true));
+      module->AddOpcode(461, 1, "DisableWindowAnmAll", new SetWindowAnimations(false));
       module->AddOpcode(150, 0, "clearKeyEvents", new ScriptInputOp(150, diag_));
       module->AddOpcode(151, 0, "getKeyEvents", new ScriptInputOp(151, diag_));
       module->AddOpcode(152, 0, "getKeyState", new ScriptInputOp(152, diag_));
@@ -1509,13 +1520,13 @@ class AndroidRLMachine : public RLMachine {
       // 真机日志里实际撞到的 Undefined（引擎自己打的 `Undefined: opcode<1:4:NNN, K>`
       // 就是"确不存在"的证明）+ tools/sys_opcode_coverage.py 的审计结果。
       // 一律按同一做法挂容错桩：效果与"引擎跳过"相同，但不再刷日志、也不再走异常路径。
-      // 其中 **460 / 461（最频繁）与 2056 / 3503 / 300 系列语义未知**，
+      // 其中 **2056 / 3503 / 300 系列语义未知**，
       // 需要按 D-040 用真值标定后再实现（已记进 docs/MINIGAME-STATIC-RECON.md）。
       static const struct { int op, ov; } kSysIgnore[] = {
           {106, 0},  {200, 0},  {201, 0},  {300, 0},  {301, 0}, {302, 0},
           {366, 0},  {432, 0},  {437, 0},  {442, 0},  {447, 0}, {452, 0},
           {456, 0},  // 原来只注册了 overload 1 —— 这是漏项
-          {457, 0},  {457, 1},  {460, 1},  {461, 1},  {711, 0}, {713, 0},
+          {457, 0},  {457, 1},  {711, 0}, {713, 0},
           {801, 0},  {1231, 0}, {2056, 0}, {3503, 0},
       };
       for (const auto& e : kSysIgnore) {

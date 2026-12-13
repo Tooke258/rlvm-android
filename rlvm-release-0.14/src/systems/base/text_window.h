@@ -65,7 +65,7 @@ class TextWindow {
   TextWindow(System& system, int window_num);
   virtual ~TextWindow();
 
-  void Execute();
+  virtual void Execute();
 
   int window_number() const { return window_num_; }
 
@@ -194,7 +194,7 @@ class TextWindow {
   void NextCharIsItalic();
 
   // ------------------------------------------------ [ Abstract interface ]
-  void Render(std::ostream* tree);
+  virtual void Render(std::ostream* tree);
 
   // Returns a surface that is the text.
   virtual std::shared_ptr<Surface> GetTextSurface() = 0;
@@ -253,6 +253,9 @@ class TextWindow {
   Selections selections_;
 
   System& system() { return system_; }
+
+  // A closing transition may still draw after script visibility changed.
+  void RenderContents(std::ostream* tree, bool draw);
 
   // Render faces implementation.
   void RenderFaces(std::ostream* tree, int behind);

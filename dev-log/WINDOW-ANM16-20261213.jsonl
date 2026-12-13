@@ -1,0 +1,1 @@
+{"content":"原版 0051A908 读取动画开关，0051A02B / 0051A441 模式 16 组合透明度和纵向变换，00518E60 参与中心缩放。实现 LBEX 所用 460/461 重载 1，按 Gameexe 配置在窗口显示层线性近似，其他模式即时切换，不阻塞脚本、不改变存档。离线 assembleDebug 通过，MSVC 测试开合、快进、禁用、回绕。提取实际 BlitToSurface 和 DrawWindowPixels，模拟数字透明边缘、黑色遮罩、快慢路径通过。没有真机验证。","type":"verification","date":"2026-12-13"}

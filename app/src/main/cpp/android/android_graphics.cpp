@@ -572,6 +572,10 @@ void AndroidSurface::RenderToScreen(const Rect& src, const Rect& dst,
   if (owner_ == nullptr) return;
   std::shared_ptr<AndroidSurface> target = owner_->frame_buffer();
   if (!target) return;
+  if (owner_->window_transform.opacity != 255) {
+    DrawWindowPixels(src, dst, alpha, nullptr, 0);
+    return;
+  }
   // 临时探针（v0.2.4 选项图标不显示）：前 30 次打到应用日志，看清 src/dst/alpha
   // 与源表面状态——若 alpha=0 或内容包围盒为空，就会"一个像素都不画"。
   {
@@ -601,19 +605,32 @@ void AndroidSurface::RenderToScreen(const Rect& src, const Rect& dst,
 void AndroidSurface::RenderToScreenAsColorMask(const Rect& src, const Rect& dst,
                                                const RGBAColour& colour,
                                                int filter) const {
-  if (!owner_ || colour.a() <= 0 || src.width() <= 0 || src.height() <= 0 ||
+  DrawWindowPixels(src, dst, colour.a(), &colour, filter);
+}
+
+void AndroidSurface::DrawWindowPixels(const Rect& src, const Rect& dst, int alpha,
+                                      const RGBAColour* colour, int filter) const {
+  if (!owner_ || alpha <= 0 || src.width() <= 0 || src.height() <= 0 ||
       dst.width() <= 0 || dst.height() <= 0) return;
   auto target = owner_->frame_buffer();
   if (!target) return;
-  const auto tint = PackRGBA(colour.r(), colour.g(), colour.b(), colour.a());
-  target->ExtendContentBounds(dst.x(), dst.y(), dst.width(), dst.height());
-  ForEachPixel(dst, target->GetSize(), [&](int x, int y) {
+  const auto transform = owner_->window_transform;
+  const int y0 = transform.MapY(dst.y());
+  const int h = transform.MapY(dst.y2()) - y0;
+  if (h <= 0) return;
+  const Rect area(dst.x(), y0, Size(dst.width(), h));
+  const int opacity = Clamp255(alpha) * transform.opacity / 255;
+  if (!opacity) return;
+  const auto tint = colour ? PackRGBA(colour->r(), colour->g(), colour->b(), opacity) : 0;
+  target->ExtendContentBounds(area.x(), y0, area.width(), h);
+  ForEachPixel(area, target->GetSize(), [&](int x, int y) {
     const int sx = src.x() + int(int64_t(x - dst.x()) * src.width() / dst.width());
-    const int sy = src.y() + int(int64_t(y - dst.y()) * src.height() / dst.height());
+    const int sy = src.y() + int(int64_t(y - y0) * src.height() / h);
     if (!Contains(sx, sy)) return;
-    const auto mask = pixels_[static_cast<size_t>(sy) * size_.width() + sx];
+    const auto source = pixels_[static_cast<size_t>(sy) * size_.width() + sx];
     auto& pixel = target->pixels_[static_cast<size_t>(y) * target->size_.width() + x];
-    pixel = rlvm_android::WindowMask(mask, pixel, tint, filter);
+    pixel = colour ? rlvm_android::WindowMask(source, pixel, tint, filter)
+                   : rlvm_android::SourceOver(source, pixel, AlphaOf(source) * opacity / 255);
   });
 }
 

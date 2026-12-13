@@ -17,6 +17,7 @@
 
 #include "android/opening_input.h"
 #include "android/script_keys.h"
+#include "android/window_animation.h"
 #include "systems/base/event_system.h"
 #include "systems/base/sound_system.h"
 #include "systems/base/system.h"
@@ -163,6 +164,8 @@ class AndroidTextSystem : public TextSystem {
  public:
   AndroidTextSystem(System& system, Gameexe& gexe);
   ~AndroidTextSystem() override = default;
+  void SetWindowAnimations(bool enabled) { animations_enabled_ = enabled; }
+  bool WindowAnimationsEnabled() const { return animations_enabled_; }
 
   std::shared_ptr<TextWindow> GetTextWindow(int text_window_number) override;
 
@@ -176,6 +179,9 @@ class AndroidTextSystem : public TextSystem {
                        const std::shared_ptr<Surface>& destination) override;
 
   int GetCharWidth(int size, uint16_t codepoint) override;
+
+ private:
+  bool animations_enabled_ = true;
 };
 
 // 文字窗口。真正的字形光栅化要等 FreeType 接入（阶段 4），
@@ -185,6 +191,8 @@ class AndroidTextWindow : public TextWindow {
  public:
   AndroidTextWindow(System& system, int window_num);
   ~AndroidTextWindow() override = default;
+  void Execute() override;
+  void Render(std::ostream* tree) override;
 
   std::shared_ptr<Surface> GetTextSurface() override;
   std::shared_ptr<Surface> GetNameSurface() override;
@@ -195,6 +203,7 @@ class AndroidTextWindow : public TextWindow {
   void ClearWin() override;
 
  private:
+  rlvm_android::WindowAnimation animation_;
   std::shared_ptr<Surface> text_surface_;
   std::shared_ptr<Surface> name_surface_;
 };

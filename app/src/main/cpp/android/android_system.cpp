@@ -443,8 +443,39 @@ int AndroidTextSystem::GetCharWidth(int size, uint16_t codepoint) {
 // AndroidTextWindow
 // ---------------------------------------------------------------------------
 
+void AndroidTextWindow::Execute() {
+  TextWindow::Execute();
+  if (!animation_.NeedsUpdate(is_visible())) return;
+  const auto& text = static_cast<AndroidTextSystem&>(system().text());
+  if (animation_.Update(is_visible(), system().event().GetTicks(),
+                        text.WindowAnimationsEnabled(), system().ShouldFastForward()))
+    system().graphics().MarkScreenAsDirty(GUT_TEXTSYS);
+}
+
+void AndroidTextWindow::Render(std::ostream* tree) {
+  if (!animation_.Active()) {
+    TextWindow::Render(tree);
+    return;
+  }
+  if (!animation_.opacity()) return;
+  auto& transform = static_cast<AndroidGraphicsSystem&>(system().graphics()).window_transform;
+  struct Restore {
+    rlvm_android::WindowTransform& ref;
+    rlvm_android::WindowTransform saved;
+    ~Restore() { ref = saved; }
+  } restore{transform, transform};
+  const Rect box = GetWindowRect();
+  transform = {box.y() + box.height() / 2, animation_.opacity()};
+  RenderContents(tree, true);
+}
+
 AndroidTextWindow::AndroidTextWindow(System& system, int window_num)
     : TextWindow(system, window_num) {
+  auto window = system.gameexe()("WINDOW", window_num);
+  animation_.open = {window("OPEN_ANM_MOD").ToInt(0),
+                     window("OPEN_ANM_TIME").ToInt(0)};
+  animation_.close = {window("CLOSE_ANM_MOD").ToInt(0),
+                      window("CLOSE_ANM_TIME").ToInt(0)};
   // 文字看不见的根因就是这一行：基类构造函数只设置了 default_colour_
   //（SetDefaultTextColor(gexe("COLOR_TABLE", 0))，本作是白 255,255,255），
   // 而 font_colour_ 要等 ClearWin() 才会 = default_colour_。游戏在第一条文字

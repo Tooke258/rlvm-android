@@ -415,9 +415,13 @@ void TextWindow::NextCharIsItalic() {
 // TODO(erg): Make this pass the #WINDOW_ATTR colour off wile rendering the
 // waku_backing.
 void TextWindow::Render(std::ostream* tree) {
+  RenderContents(tree, is_visible());
+}
+
+void TextWindow::RenderContents(std::ostream* tree, bool draw) {
   std::shared_ptr<Surface> text_surface = GetTextSurface();
 
-  if (text_surface && is_visible()) {
+  if (text_surface && draw) {
     Size surface_size = text_surface->GetSize();
 
     // POINT

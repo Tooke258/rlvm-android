@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "android/frame_buffers.h"
+#include "android/window_animation.h"
 #include "systems/base/colour_filter.h"
 #include "systems/base/graphics_system.h"
 #include "systems/base/surface.h"
@@ -182,6 +183,8 @@ class AndroidSurface : public Surface {
   //   · 图像加载/整屏清零 → 重算精确包围盒；
   //   · 局部绘制（Fill 区域、字形混合、blit 到目标）→ 用矩形并集扩展；
   //   · 只改 RGB 的操作（ToneCurve/Invert/Mono/ApplyColour）不动 alpha → 包围盒不变。
+  void DrawWindowPixels(const Rect& src, const Rect& dst, int alpha,
+                        const RGBAColour* colour, int filter) const;
   void ComputeExactContentBounds();
   void ExtendContentBounds(int x, int y, int width, int height);
   void ResetContentBoundsToEmpty() { content_x0_ = content_y0_ = 0; content_x1_ = content_y1_ = 0; }
@@ -240,6 +243,7 @@ class AndroidGraphicsSystem : public GraphicsSystem {
   std::shared_ptr<AndroidSurface> frame_buffer() const { return frames_.target(); }
   const AndroidSurface* published_frame() const { return frames_.published(); }
   void DumpGraphicsTree(std::ostream& tree);
+  rlvm_android::WindowTransform window_transform;
   bool notices_muted() const { return notices_muted_; }
   // 已完成的帧数，用于判断画面是否在更新。
   unsigned int frame_count() const { return frame_count_; }
