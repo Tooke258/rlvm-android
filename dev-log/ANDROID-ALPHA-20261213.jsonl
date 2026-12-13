@@ -1,0 +1,1 @@
+{"date":"2026-12-13","content":"DigitsGraphicsObject 使用 255,false 原样复制。原路径错误将目标标为不透明，裁剪透明区时还会遗漏清除。修正原样复制、透明度元数据、直通 RGBA source-over 与窗口遮罩，滤镜依据 SDL shaders.cc 和 texture.cc。离线 assembleDebug 成功，MSVC 测试 65536 种 alpha 组合、数字图层及两种遮罩通过。没有真机验证。","type":"verification"}

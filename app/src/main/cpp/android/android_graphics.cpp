@@ -12,6 +12,7 @@
 #include "android/game_file_system.h"
 #include "android/mov_player.h"
 #include "android/mirrored_object.h"
+#include "android/pixel_alpha.h"
 #include "android/app_log.h"
 #include "android/pt_ui_asset.h"
 #include "android/font_engine.h"
@@ -172,16 +173,13 @@ void AndroidSurface::BlendCoverage(const uint8_t* coverage,
       if (alpha == 0) continue;
 
       uint32_t& pixel = pixels_[static_cast<size_t>(py) * size_.width() + px];
-      const int inverse = 255 - alpha;
-      pixel = PackRGBA((colour.r() * alpha + RedOf(pixel) * inverse) / 255,
-                       (colour.g() * alpha + GreenOf(pixel) * inverse) / 255,
-                       (colour.b() * alpha + BlueOf(pixel) * inverse) / 255,
-                       Clamp255(AlphaOf(pixel) + alpha));
+      pixel = rlvm_android::SourceOver(
+          PackRGBA(colour.r(), colour.g(), colour.b(), 255), pixel, alpha);
     }
   }
   // 字形落在 (x, y, width, height) 内：用这个矩形扩展包围盒（保守但足够紧）。
   ExtendContentBounds(x, y, width, height);
-  // 覆盖度混合只会让 alpha 增大（Clamp255(a + coverage)）：原本整面 255 的面
+  // 覆盖度混合只会让 alpha 增大：原本整面 255 的面
   // 混合后仍是整面 255，所以这里不必失效。
 }
 
@@ -317,13 +315,13 @@ void AndroidSurface::BlitToSurface(Surface& dest_surface,
                                    int alpha,
                                    bool use_src_alpha) const {
   AndroidSurface* dest = dynamic_cast<AndroidSurface*>(&dest_surface);
-  if (dest == nullptr) return;
+  if (dest == nullptr || alpha <= 0) return;
 
   // 源包围盒裁剪（见头文件里的说明）：整屏大小但内容只占一角的图层，其全透明边角
   // 不必逐像素扫过。实测这一条把一次合成从 ~7ms 降到亚毫秒级。
   Rect src_rect = src;
   Rect dst_rect = dst;
-  if (g_blit_fast_enabled && content_x0_ < content_x1_ &&
+  if (g_blit_fast_enabled && use_src_alpha && content_x0_ < content_x1_ &&
       content_y0_ < content_y1_) {
     const int nx0 = std::max(src.x(), content_x0_);
     const int ny0 = std::max(src.y(), content_y0_);
@@ -347,6 +345,7 @@ void AndroidSurface::BlitToSurface(Surface& dest_surface,
   const int base_alpha = Clamp255(alpha);
 
   // 统计只在显式打开时累加（逐像素两个计数器在热路径里很贵）。
+  const bool raw_copy = !use_src_alpha && base_alpha == 255;
   const bool stats = g_blit_stats_enabled;
 
   const int src_width = size_.width();
@@ -391,10 +390,9 @@ void AndroidSurface::BlitToSurface(Surface& dest_surface,
 
     // 整行都不透明时直接整段拷贝：这是背景层与全屏推屏最常见的情形。
     // 源面已确认整面 alpha 全 255 时同样成立——原逐像素路径此时走的也是 d = s。
-    if (g_blit_fast_enabled && base_alpha == 255 &&
-        (!use_src_alpha || pixels_opaque_)) {
+    if (raw_copy || (g_blit_fast_enabled && base_alpha == 255 && pixels_opaque_)) {
       const size_t count = static_cast<size_t>(x_end - x_begin);
-      std::memcpy(d_row + x_begin, s_row + x_begin, count * sizeof(uint32_t));
+      std::memmove(d_row + x_begin, s_row + x_begin, count * sizeof(uint32_t));
       local_pixels += count;
       if (stats) {
         written += count;
@@ -423,11 +421,7 @@ void AndroidSurface::BlitToSurface(Surface& dest_surface,
           }
           continue;
         }
-        const int inv = 255 - src_a;
-        d = PackRGBA((RedOf(s) * src_a + RedOf(d) * inv) / 255,
-                     (GreenOf(s) * src_a + GreenOf(d) * inv) / 255,
-                     (BlueOf(s) * src_a + BlueOf(d) * inv) / 255,
-                     Clamp255(AlphaOf(d) + src_a));
+        d = rlvm_android::SourceOver(s, d, src_a);
         ++local_pixels;
         if (stats) {
           ++written;
@@ -453,11 +447,7 @@ void AndroidSurface::BlitToSurface(Surface& dest_surface,
         }
         continue;
       }
-      const int inv = 255 - eff_a;
-      d = PackRGBA((RedOf(s) * eff_a + RedOf(d) * inv) / 255,
-                   (GreenOf(s) * eff_a + GreenOf(d) * inv) / 255,
-                   (BlueOf(s) * eff_a + BlueOf(d) * inv) / 255,
-                   Clamp255(AlphaOf(d) + eff_a));
+      d = rlvm_android::SourceOver(s, d, eff_a);
       ++local_pixels;
       if (stats) {
         ++written;
@@ -467,24 +457,9 @@ void AndroidSurface::BlitToSurface(Surface& dest_surface,
   }
   g_blit_pixels += local_pixels;
 
-  // ---- 目标表面的「整面不透明」状态更新 --------------------------------------
-  //
-  // 这里**不能**无条件失效：DC0（背景）和帧缓冲都是靠 blit 写入的，若无条件清标志，
-  // 背景层永远拿不到快路径（实测这会让一次合成卡在 ~13ns/像素）。
-  //
-  // 正确规则：
-  //   · 本次写入的像素不全是不透明 → 目标不再保证整面不透明（失效）；
-  //   · 写入全不透明、且本次覆盖整个目标面 → 目标是整面不透明的（建立）；
-  //   · 写入全不透明、但只覆盖一部分 → 既不建立也不破坏（保持原状态）。
-  const bool writes_fully_opaque =
-      (base_alpha == 255) && (!use_src_alpha || pixels_opaque_);
-  if (!writes_fully_opaque) {
-    dest->InvalidateOpaque();
-  } else if (dst.x() <= 0 && dst.y() <= 0 &&
-             dst.x() + dst.width() >= dst_size.width() &&
-             dst.y() + dst.height() >= dst_size.height()) {
-    dest->SetOpaque(true);
-  }
+  dest->SetOpaque(rlvm_android::OpaqueAfterBlit(
+      dest->pixels_opaque(), pixels_opaque_, raw_copy, base_alpha == 255,
+      local_pixels == dest->pixels_.size()));
 
   const uint64_t call_us = NowMicros() - blit_start_us;
   g_blit_time_us += call_us;
@@ -592,13 +567,21 @@ void AndroidSurface::RenderToScreen(const Rect& src, const Rect& dst,
 
 void AndroidSurface::RenderToScreenAsColorMask(const Rect& src, const Rect& dst,
                                                const RGBAColour& colour,
-                                               int /*filter*/) const {
-  if (owner_ == nullptr) return;
-  std::shared_ptr<AndroidSurface> target = owner_->frame_buffer();
+                                               int filter) const {
+  if (!owner_ || colour.a() <= 0 || src.width() <= 0 || src.height() <= 0 ||
+      dst.width() <= 0 || dst.height() <= 0) return;
+  auto target = owner_->frame_buffer();
   if (!target) return;
-  BlitToSurface(*target, src, dst, colour.a(), true);
-  // 近似实现：整块叠加一次色调。真正的逐像素色彩遮罩需要 GL 管线（T4.2）。
-  target->ApplyColour(RGBColour(colour.r(), colour.g(), colour.b()), dst);
+  const auto tint = PackRGBA(colour.r(), colour.g(), colour.b(), colour.a());
+  target->ExtendContentBounds(dst.x(), dst.y(), dst.width(), dst.height());
+  ForEachPixel(dst, target->GetSize(), [&](int x, int y) {
+    const int sx = src.x() + int(int64_t(x - dst.x()) * src.width() / dst.width());
+    const int sy = src.y() + int(int64_t(y - dst.y()) * src.height() / dst.height());
+    if (!Contains(sx, sy)) return;
+    const auto mask = pixels_[static_cast<size_t>(sy) * size_.width() + sx];
+    auto& pixel = target->pixels_[static_cast<size_t>(y) * target->size_.width() + x];
+    pixel = rlvm_android::WindowMask(mask, pixel, tint, filter);
+  });
 }
 
 void AndroidSurface::RenderToScreen(const Rect& src, const Rect& dst,
@@ -619,7 +602,6 @@ void AndroidSurface::RenderMirroredObject(const Rect& src, const Rect& dst,
   const Size screen = target->GetSize();
   const int opacity = Clamp255(alpha);
   target->ExtendContentBounds(clip.x(), clip.y(), clip.width(), clip.height());
-  target->InvalidateOpaque();
   rlvm_android::DrawMirroredPixels(
       src, dst, clip, size_, screen, [&](int x, int y, int sx, int sy) {
         const uint32_t s = pixels_[static_cast<size_t>(sy) * size_.width() + sx];
@@ -630,11 +612,7 @@ void AndroidSurface::RenderMirroredObject(const Rect& src, const Rect& dst,
           d = s;
           return;
         }
-        const int inv = 255 - a;
-        d = PackRGBA((RedOf(s) * a + RedOf(d) * inv) / 255,
-                     (GreenOf(s) * a + GreenOf(d) * inv) / 255,
-                     (BlueOf(s) * a + BlueOf(d) * inv) / 255,
-                     Clamp255(AlphaOf(d) + a));
+        d = rlvm_android::SourceOver(s, d, a);
       });
 }
 
