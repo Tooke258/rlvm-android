@@ -1147,6 +1147,14 @@ class MainActivity : Activity() {
         KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> 13
         KeyEvent.KEYCODE_SPACE -> 32
         KeyEvent.KEYCODE_TAB -> 9
+        KeyEvent.KEYCODE_PAGE_UP -> 280
+        KeyEvent.KEYCODE_PAGE_DOWN -> 281
+        in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> 48 + keyCode - KeyEvent.KEYCODE_0
+        in KeyEvent.KEYCODE_A..KeyEvent.KEYCODE_Z -> 97 + keyCode - KeyEvent.KEYCODE_A
+        KeyEvent.KEYCODE_NUMPAD_2 -> 258
+        KeyEvent.KEYCODE_NUMPAD_4 -> 260
+        KeyEvent.KEYCODE_NUMPAD_6 -> 262
+        KeyEvent.KEYCODE_NUMPAD_8 -> 264
         KeyEvent.KEYCODE_DEL -> 8
         KeyEvent.KEYCODE_DPAD_UP -> 273
         KeyEvent.KEYCODE_DPAD_DOWN -> 274

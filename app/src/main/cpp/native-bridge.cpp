@@ -399,26 +399,15 @@ struct DiagOptions {
   // intd_poke_free=1：不要求按住方向键，扫描器一直生效。
   // 用来"读方向编码"：轮流往 intD[103..107] 写 1，用户只要看角色往哪动。
   bool intd_poke_free = false;
-  // intd_dir_poke=1：把 pad 的四个方向键**直接映射**成 intD 标志位——
-  // 按住某方向时写 intD[intd_dir_xxx] = 1，松开时写回 0（只写一次，不持续覆盖）。
-  // 这既是"读编码"的手段（看角色往哪动），也是将来真正输入 op 的形态。
-  bool intd_dir_poke = true;
+  // Optional diagnostic overrides. Normal input comes from Sys151/152.
+  bool intd_dir_poke = false;
   int intd_dir_up = 104;
   int intd_dir_down = 106;
   int intd_dir_left = 107;
   int intd_dir_right = 105;
-  // intd_hit_poke=1：把「击打」（鼠标左键）直接写进 intD[intd_hit_slot]（默认 101）。
-  // 脚本判挥棒用 intD[101] == 1；实测即使用户按击打，intD[101] 也一直是 0，
-  // 于是没有挥棒 → 没有投球循环 → 球和"猫"都不会出现。
-  bool intd_hit_poke = true;
+  bool intd_hit_poke = false;
   int intd_hit_slot = 101;
-  // intd_right_poke=1（默认开）：右键（= 长按手势松开那一帧）→ intD[102] = 2。
-  // 原生引擎每帧把鼠标/键盘写进 intD[100..108]（101=左键、102=右键），脚本
-  // SEEN7800 用 `intD[102] == 2` 开**暂停菜单**（菜单本体 = 221 号对象
-  // PT_RMENU_BG00/BTN00/BTN01，二级确认 = 222 号 PT_ENDWIN_*）。
-  // 只发"松开脉冲"而不整个镜像按钮状态机（1=按住 / 2=抬起），避免把
-  // `intD[101] == 1` 的挥棒判定带偏。
-  bool intd_right_poke = true;
+  bool intd_right_poke = false;
   int intd_right_slot = 102;
   int intd_right_value = 2;
   int intd_right_pulse_frames = 2;
@@ -1191,74 +1180,57 @@ struct RefreshWaitOp : public RLOp_Void_Void {
 // 每帧循环会撞它们，撞一次就跳一次、循环推进不下去，表现出来就是画面停住。
 // ---------------------------------------------------------------------------
 
-// LBEX 的 Sys151 有两类调用。SEEN7310 的 intD[101] 是棒球挥棒输入。
-// SEEN9022 等菜单把方向表写进连续 intL，鼠标由脚本另读 Sys133。
-class LbInputPollOp : public RLOp_SpecialCase {
+// RealLive 004E38F7 / 004E39A3. Both reads use the same key table.
+// Sys151 reads latched events, Sys152 reads physical levels.
+class ScriptInputOp : public RLOp_SpecialCase {
  public:
-  explicit LbInputPollOp(bool mouse) : mouse_(mouse) {}
-
-  // 必须真的把第一个参数解析成**引用**（脚本写的是 intD[101]）。
-  // 空实现会让 params 为空 —— 执行期的 IntReference_T::getData 拿不到东西，
-  // `*ref = v` 就写到别处。真机表现正是「op 每帧都在跑、intD[101] 却恒为 0」。
-  void ParseParameters(const std::vector<std::string>& input,
-                       libreallive::ExpressionPiecesVector& output) override {
-    unsigned int pos = 0;
-    IntReference_T::ParseParameters(pos, input, output);
-    while (mouse_ && pos < input.size())
-      IntConstant_T::ParseParameters(pos, input, output);
-  }
+  ScriptInputOp(int op, const DiagOptions& diag) : op_(op), diag_(diag) {}
 
   void operator()(RLMachine& machine,
-                  const libreallive::CommandElement& f) override {
-    const libreallive::ExpressionPiecesVector& params = f.GetParsedParameters();
-    if (!params.empty()) {
-      unsigned int pos = 0;
-      IntReferenceIterator ref = IntReference_T::getData(machine, params, pos);
-      // SEEN9022: intL[20..25] = up, left, 65, down, right, 66.
-      // 误写 intL[20]=鼠标按下，会覆盖 X 的命中结果，强制切换到前一角色。
-      if (mouse_ && ref.type() == libreallive::INTL_LOCATION_IN_BYTECODE) {
-        auto& events = static_cast<AndroidEventSystem&>(machine.system().event());
-        const int first = ref.location();
-        if (first >= 0 && first < 40 &&
-            params.size() - pos <= static_cast<size_t>(40 - first)) {
-          while (pos < params.size()) {
-            const int code = IntConstant_T::getData(machine, params, pos);
-            *ref = events.PollMenuKey(code);
-            ++ref;
+                  const libreallive::CommandElement& command) override {
+    const auto& params = command.GetParsedParameters();
+    auto& events = static_cast<AndroidEventSystem&>(machine.system().event());
+    auto& keys = events.script_keys();
+    if (op_ == 150) {
+      if (params.empty()) events.FlushMouseClicks();
+      for (const auto& param : params)
+        keys.Clear(param->GetIntegerValue(machine));
+    } else if (!params.empty() && params.front()->IsMemoryReference()) {
+      auto ref = params.front()->GetIntegerReferenceIterator(machine);
+      const int bank = ref.type();
+      const bool local = bank == libreallive::INTL_LOCATION_IN_BYTECODE;
+      const bool regular = (bank >= 0 && bank <= libreallive::INTG_LOCATION) ||
+                           bank == libreallive::INTZ_LOCATION_IN_BYTECODE;
+      const int limit = local ? 40 : regular ? SIZE_OF_MEM_BANK : 0;
+      const int first = ref.location();
+      if (first >= 0 && first < limit) {
+        const bool all = params.size() == 1;
+        const size_t count = all ? std::min(limit - first, rlvm_android::ScriptKeys::kCount)
+                                 : params.size() - 1;
+        if (count <= static_cast<size_t>(limit - first)) {
+          for (size_t i = 0; i < count; ++i, ++ref) {
+            const int code = all ? static_cast<int>(i)
+                                 : params[i + 1]->GetIntegerValue(machine);
+            if (bank != libreallive::INTD_LOCATION || !Overridden(ref.location()))
+              *ref = keys.Poll(code, op_ == 152);
           }
         }
-        machine.AdvanceInstructionPointer();
-        return;
-      }
-      int value = 0;
-      if (mouse_) {
-        // 脚本判挥棒用的是 `intD[101] == 1`（见 SEEN7420），所以这里必须报「按下」：
-        //   * 当前还按着 -> 1；
-        //   * 本帧刚按下过（哪怕已经抬起）-> 也要报 1（快速点击的按下状态只存在几毫秒，
-        //     按「当前电平」轮询会整帧错过；真机就是这样一直卡在 `== 1` 不成立）。
-        // 其余情况写 0（不是 2：2 是「已松开」，脚本那边不是这个语义）。
-        Point cursor;
-        int b1 = 0, b2 = 0;
-        machine.system().event().GetCursorPos(cursor, b1, b2);
-        const AndroidEventSystem& es =
-            static_cast<const AndroidEventSystem&>(machine.system().event());
-        value = (b1 == 1 || es.ClickSeenThisFrame()) ? 1 : 0;
-      }
-      // Sys 152（键盘）在全脚本里只写不读（intD[109] 无任何使用点），故先恒 0。
-      *ref = value;
-      static int logged = 0;
-      if (logged < 8) {
-        ++logged;
-        std::cout << "[lb-ext] input poll " << (mouse_ ? "mouse" : "key")
-                  << " -> " << value << " (ref " << ref.type() << ":"
-                  << ref.location() << ")" << std::endl;
       }
     }
     machine.AdvanceInstructionPointer();
   }
 
  private:
-  bool mouse_;
+  bool Overridden(int slot) const {
+    return (diag_.intd_hit_poke && slot == diag_.intd_hit_slot) ||
+           (diag_.intd_right_poke && slot == diag_.intd_right_slot) ||
+           (diag_.intd_dir_poke &&
+            (slot == diag_.intd_dir_up || slot == diag_.intd_dir_down ||
+             slot == diag_.intd_dir_left || slot == diag_.intd_dir_right));
+  }
+
+  const int op_;
+  const DiagOptions& diag_;
 };
 
 class LbIgnoreRawArgs : public RLOp_SpecialCase {
@@ -1500,7 +1472,9 @@ class LbObjExtModule : public RLModule {
 // (1,4) 补上 Sys 151/152）；其余模块原样交给上游。
 class AndroidRLMachine : public RLMachine {
  public:
-  using RLMachine::RLMachine;
+  AndroidRLMachine(System& system, libreallive::Archive& archive,
+                   const DiagOptions& diag)
+      : RLMachine(system, archive), diag_(diag) {}
 
   void AttachModule(RLModule* module) override {
     if (module != nullptr && module->module_type() == 1 &&
@@ -1511,16 +1485,9 @@ class AndroidRLMachine : public RLMachine {
       module->AddOpcode(201, 0, "mem201", new Mem201());
     } else if (module != nullptr && module->module_type() == 1 &&
                module->module_number() == 4) {
-      // 151/152 = LBEX 的输入轮询（见 LbInputPollOp 的注释）：必须真的写回引用，
-      // 否则小游戏的「挥棒」判定（intD[101] == 1）永远不成立。
-      module->AddOpcode(151, 0, "lb_input_mouse", new LbInputPollOp(true));
-      module->AddOpcode(152, 0, "lb_input_key", new LbInputPollOp(false));
-      // LBEX 小游戏/演出还用了一批 RLVM 没登记的 Sys 号（真机日志实测）：
-      // 150/210/211/215/216 出现在 SEEN7110/515，436/441/446/451/456 出现在 SEEN7010。
-      // 一律容错占位（不解析参数 + 自己推进 IP），先让脚本不被它们挡住；
-      // 其中 456 在脚本里是 overload 1（其余是 0）。
-      module->AddOpcode(150, 0, "lb_ignore_150",
-                        new LbIgnoreRawArgs(4, 150, "Sys150"));
+      module->AddOpcode(150, 0, "clearKeyEvents", new ScriptInputOp(150, diag_));
+      module->AddOpcode(151, 0, "getKeyEvents", new ScriptInputOp(151, diag_));
+      module->AddOpcode(152, 0, "getKeyState", new ScriptInputOp(152, diag_));
       module->AddOpcode(210, 0, "lb_ignore_210",
                         new LbIgnoreRawArgs(4, 210, "Sys210"));
       module->AddOpcode(211, 0, "lb_ignore_211",
@@ -1595,6 +1562,9 @@ class AndroidRLMachine : public RLMachine {
     }
     RLMachine::AttachModule(module);
   }
+
+ private:
+  const DiagOptions& diag_;
 };
 
 }  // namespace
@@ -1709,7 +1679,7 @@ void RunEngineOn(System& system,
   CurrentSystemGuard current_system(dynamic_cast<AndroidSystem*>(&system));
 
   // 平台层扩展过的机器：它会补上 Refresh 模块缺的重载 1（见上面的 AndroidRLMachine）。
-  AndroidRLMachine machine(system, archive);
+  AndroidRLMachine machine(system, archive, diag);
   __android_log_print(ANDROID_LOG_INFO, kLogTag, "step: AddAllModules");
   AddAllModules(machine);
   // Child foreground relative positioning (2:87).
@@ -2214,7 +2184,7 @@ void RunEngineOn(System& system,
 
     if (diag.intd_poke || diag.intd_dir_poke || diag.intd_hit_poke ||
         diag.intd_right_poke) {
-      // 右键（长按松开）→ intD[102] 短脉冲（intd_right_poke，默认开）。
+      // 右键（长按松开）→ intD[102] 短脉冲（intd_right_poke，默认关）。
       // 事件层把"长按松开"记成 button2_state_ = 2（1=按住 / 2=抬起）；这里只在
       // 上升沿发 pulse_frames 帧的脉冲，脚本 SEEN7800 看到 `intD[102] == 2`
       // 就会 farcall(7800, 1) 去建暂停菜单（221 号对象 PT_RMENU_*）。
@@ -2329,7 +2299,7 @@ void RunEngineOn(System& system,
       const bool dir_held = pes.IsKeyHeld(273) || pes.IsKeyHeld(274) ||
                             pes.IsKeyHeld(276) || pes.IsKeyHeld(275);
       // intd_dir_poke 模式下只跑"方向→槽位"直连，不跑轮换扫描。
-      if (!diag.intd_dir_poke && (dir_held || diag.intd_poke_free)) {
+      if (diag.intd_poke && !diag.intd_dir_poke && (dir_held || diag.intd_poke_free)) {
         static unsigned int last_advance = 0;
         static int cur_slot = INT_MIN;
         const unsigned int now_ms = system.event().GetTicks();

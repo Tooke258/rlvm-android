@@ -116,6 +116,7 @@ void AndroidEventSystem::ApplyButtonState(RLMachine& machine,
                                           int state,
                                           int button_mask) {
   if ((button_mask & (button == 1 ? 1 : 2)) == 0) return;
+  script_keys_.OnButton(button, state == 1);
   if (button == 1) {
     button1_state_ = state;
   } else {
@@ -174,6 +175,8 @@ void AndroidEventSystem::ExecuteEventSystem(RLMachine& machine) {
       ApplyButtonState(machine, 1, 1, event.buttons);
       ApplyButtonState(machine, 2, 1, event.buttons);
     } else if (event.action == 2) {
+      if (event.buttons == 2 && script_keys_.ConvertLongPress())
+        button1_state_ = 0;
       ApplyButtonState(machine, 1, 2, event.buttons);
       ApplyButtonState(machine, 2, 2, event.buttons);
     }
@@ -191,14 +194,13 @@ void AndroidEventSystem::ExecuteEventSystem(RLMachine& machine) {
     std::lock_guard<std::mutex> lock(queue_mutex_);
     keys.swap(pending_keys_);
   }
-  menu_keys_.BeginFrame();
   for (const PendingKey& key : keys) {
-    menu_keys_.OnKey(key.code, key.pressed);
     if (key.code == RLKEY_LSHIFT || key.code == RLKEY_RSHIFT) {
       shift_pressed_ = key.pressed;
     } else if (key.code == RLKEY_LCTRL || key.code == RLKEY_RCTRL) {
       if (opening_.ConsumeCtrl(key.code == RLKEY_RCTRL, key.pressed)) continue;
     }
+    script_keys_.OnKey(key.code, key.pressed);
     if (key.code >= 0 && key.code < kMaxKeyCode) key_held_[key.code] = key.pressed;
     // 诊断（对应 docs/INPUT-KEY-RECON.md §2 的实验 B）：按键是"被当前 long op 吃掉"，
     // 还是"当时栈顶根本没有 long op（脚本在跑 → DispatchEvent 直接丢弃）"。
@@ -245,6 +247,8 @@ bool AndroidEventSystem::ShiftPressed() const { return shift_pressed_; }
 
 void AndroidEventSystem::BeginOpening() {
   opening_.Begin();
+  script_keys_.OnKey(RLKEY_LCTRL, false);
+  script_keys_.OnKey(RLKEY_RCTRL, false);
   key_held_[RLKEY_LCTRL] = key_held_[RLKEY_RCTRL] = false;
   FlushMouseClicks();
 }
@@ -271,6 +275,7 @@ void AndroidEventSystem::GetCursorPos(Point& position, int& button1, int& button
 }
 
 void AndroidEventSystem::FlushMouseClicks() {
+  script_keys_.Clear();
   button1_state_ = 0;
   button2_state_ = 0;
 }
