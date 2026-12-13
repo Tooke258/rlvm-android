@@ -248,8 +248,6 @@ ButtonSelectLongOperation::ButtonSelectLongOperation(
       push_frame_(0),
       dontsel_frame_(0),
       mouse_down_(false) {
-  machine.system().graphics().AddRenderable(this);
-
   // Load all the data about this #SELBTN from the Gameexe.ini file.
   Gameexe& gexe = machine.system().gameexe();
   GameexeInterpretObject selbtn(gexe("SELBTN", selbtn_set));
@@ -403,11 +401,15 @@ ButtonSelectLongOperation::ButtonSelectLongOperation(
     rlvm_android::AppendAppLogLine(oss.str());
   }
 
+  machine.system().text().BeginButtonSelection(commandElement.opcode());
+  machine.system().graphics().AddRenderable(this);
   machine.system().graphics().MarkScreenAsDirty(GUT_TEXTSYS);
 }
 
 ButtonSelectLongOperation::~ButtonSelectLongOperation() {
   machine_.system().graphics().RemoveRenderable(this);
+  machine_.system().text().EndButtonSelection();
+  machine_.system().graphics().MarkScreenAsDirty(GUT_TEXTSYS);
 }
 
 void ButtonSelectLongOperation::MouseMotion(const Point& p) {

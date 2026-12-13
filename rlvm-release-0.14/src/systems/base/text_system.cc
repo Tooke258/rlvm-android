@@ -121,6 +121,8 @@ TextSystem::TextSystem(System& system, Gameexe& gexe)
       system_(system) {
   window_policy_.waip_close = gexe("WAIP_WINDOWCLOSE").ToInt(1) != 0;
   window_policy_.grpcom_close = gexe("GRPCOM_WINDOWCLOSE").ToInt(1) != 0;
+  window_policy_.sel_close = gexe("SEL_WINDOWCLOSE").ToInt(1) != 0;
+  window_policy_.sel_clear = gexe("SEL_WINDOWCLEAR").ToInt(1) != 0;
   initial_window_policy_ = window_policy_;
   GameexeInterpretObject ctrl_use(gexe("CTRL_USE"));
   if (ctrl_use.Exists())
@@ -162,7 +164,28 @@ void TextSystem::ExecuteTextSystem() {
   }
 }
 
+void TextSystem::BeginButtonSelection(int opcode) {
+  if (window_policy_.sel_clear) {
+    Snapshot();
+    ClearAllTextWindows();
+    for (int window : GetActiveWindows())
+      NewPageOnWindow(window);
+  }
+  if (window_policy_.CloseOnButtonExit(opcode))
+    HideAllTextWindows();
+  ++button_selection_depth_;
+}
+
+void TextSystem::EndButtonSelection() {
+  if (button_selection_depth_)
+    --button_selection_depth_;
+}
+
 void TextSystem::Render(std::ostream* tree) {
+  // Suppress the complete dialogue layer, including the cursor and any
+  // outgoing animation. Button choices render separately above this layer.
+  if (button_selection_depth_ && window_policy_.sel_close && !is_reading_backlog_)
+    return;
   if (system_visible()) {
     if (tree) {
       *tree << "Text System:" << endl;
@@ -781,6 +804,7 @@ std::shared_ptr<Surface> TextSystem::RenderText(const std::string& utf8str,
 
 void TextSystem::Reset() {
   window_policy_ = initial_window_policy_;
+  button_selection_depth_ = 0;
   is_reading_backlog_ = false;
   script_message_no_wait_ = false;
 

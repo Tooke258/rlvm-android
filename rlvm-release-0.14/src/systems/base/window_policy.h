@@ -5,12 +5,22 @@ struct WindowPolicy {
   bool waip_close = true;
   bool grpcom_close = true;
 
+  bool sel_close = true;
+  bool sel_clear = true;
+
+  // Sel 3/13 set RealLive's keep-window flag. Sel 2 does not.
+  bool CloseOnButtonExit(int opcode) const { return sel_close && opcode == 2; }
+
   void Set(int opcode) {
     switch (opcode) {
       case 210: waip_close = true; break;
       case 211: waip_close = false; break;
       case 215: grpcom_close = true; break;
       case 216: grpcom_close = false; break;
+      case 226: sel_close = true; break;
+      case 227: sel_close = false; break;
+      case 230: sel_clear = true; break;
+      case 231: sel_clear = false; break;
     }
   }
 

@@ -106,6 +106,8 @@ class TextSystem : public EventListener {
   void Render(std::ostream* tree);
   void HideTextWindow(int win_number);
   WindowPolicy& window_policy() { return window_policy_; }
+  void BeginButtonSelection(int opcode);
+  void EndButtonSelection();
   void HideAllTextWindows();
   void HideAllTextWindowsExcept(int i);
   void ShowTextWindow(int win_number);
@@ -346,6 +348,7 @@ class TextSystem : public EventListener {
   System& system_;
   WindowPolicy window_policy_;
   WindowPolicy initial_window_policy_;
+  unsigned button_selection_depth_ = 0;
 
   // This state can change after the last savepoint marker. These are the
   // values that should be saved to disk.

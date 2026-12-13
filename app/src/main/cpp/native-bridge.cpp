@@ -1507,7 +1507,7 @@ class AndroidRLMachine : public RLMachine {
       module->AddOpcode(150, 0, "clearKeyEvents", new ScriptInputOp(150, diag_));
       module->AddOpcode(151, 0, "getKeyEvents", new ScriptInputOp(151, diag_));
       module->AddOpcode(152, 0, "getKeyState", new ScriptInputOp(152, diag_));
-      for (int opcode : {210, 211, 215, 216})
+      for (int opcode : {210, 211, 215, 216, 226, 227, 230, 231})
         module->AddOpcode(opcode, 0, "SetWindowPolicy", new SetWindowPolicy(opcode));
       module->AddOpcode(436, 0, "lb_ignore_436",
                         new LbIgnoreRawArgs(4, 436, "Sys436"));

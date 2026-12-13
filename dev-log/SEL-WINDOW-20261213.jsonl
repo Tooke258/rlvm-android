@@ -1,0 +1,1 @@
+{"date":"2026-12-13","content":"原版 004DCA81、004DCC46、00473280 与 LBEX 选项静态对照。按钮期间抑制对话层是移植实现，保留 Sel 3/13 窗口状态。Sys226/227/230/231 开关 MSVC 测试和离线 assembleDebug 通过，未真机验证。","type":"verification"}
