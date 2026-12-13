@@ -53,6 +53,7 @@
 #include "systems/base/object_mutator.h"
 #include "systems/base/parent_graphics_object_data.h"
 #include "test_system/mock_colour_filter.h"
+#include "test_system/test_event_system.h"
 #include "test_system/test_graphics_system.h"
 #include "test_system/test_system.h"
 #include "utilities/exception.h"
@@ -344,6 +345,43 @@ TEST_F(GraphicsObjectTest, DisplayFinishesHiddenWithoutFade) {
   obj.Execute(rlmachine);
   EXPECT_FALSE(obj.visible());
   EXPECT_FALSE(obj.IsMutatorRunningMatching(-1, "objEveDisplay"));
+}
+
+TEST_F(GraphicsObjectTest, ImmediateDisplayFadeUsesTargetAndPreservesAlpha) {
+  struct Clock : EventSystemMockHandler {
+    unsigned now = 0;
+    unsigned GetTicks() const override { return now; }
+  };
+  auto clock = std::make_shared<Clock>();
+  dynamic_cast<TestEventSystem&>(system.event()).SetMockHandler(clock);
+  rlmachine.AttachModule(new ObjFgModule);
+  GraphicsObject& obj = system.graphics().GetObject(0, 18);
+  auto fade = [&](int show) {
+    rlmachine.Exe("objEveDisplay", 2,
+                  TestMachine::Arg(18, show, 1000, 0, 0, 1, 0, 0, 0));
+  };
+  obj.SetVisible(0);
+  obj.SetAlpha(200);
+  fade(0);
+  EXPECT_FALSE(obj.IsMutatorRunningMatching(-1, "objEveDisplay"));
+  fade(1);
+  EXPECT_EQ(0, obj.GetComputedAlpha());
+  clock->now = 250;
+  fade(1);
+  obj.Execute(rlmachine);
+  EXPECT_EQ(49, obj.GetComputedAlpha());  // 200 * floor(255 / 4) / 255
+  fade(0);
+  EXPECT_EQ(200, obj.GetComputedAlpha());
+  clock->now = 750;
+  fade(0);
+  obj.Execute(rlmachine);
+  EXPECT_EQ(100, obj.GetComputedAlpha());
+  EXPECT_EQ(200, obj.raw_alpha());
+  clock->now = 1250;
+  obj.Execute(rlmachine);
+  EXPECT_FALSE(obj.visible());
+  EXPECT_FALSE(obj.IsMutatorRunningMatching(-1, "objEveDisplay"));
+  EXPECT_EQ(200, obj.raw_alpha());
 }
 
 TEST_F(GraphicsObjectTest, ObjectMutatorCopy) {

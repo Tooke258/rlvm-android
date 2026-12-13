@@ -295,6 +295,8 @@ class GraphicsObject {
   // ownership of the passed in object.
   void AddObjectMutator(std::unique_ptr<ObjectMutator> mutator);
 
+  const ObjectMutator* FindObjectMutator(int repno, const std::string& name) const;
+
   // Returns true if a mutator matching the following parameters is currently
   // running.
   bool IsMutatorRunningMatching(int repno, const std::string& name);

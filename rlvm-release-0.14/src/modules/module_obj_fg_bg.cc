@@ -590,6 +590,49 @@ struct objEveDisplay_1 : public RLOp_Void_5<IntConstant_T,
   }
 };
 
+// RealLive 004583D0 compares the requested visibility with the target,
+// not the temporary visibility used while drawing a transition.
+class ImmediateDisplayFade final : public ObjectMutator {
+ public:
+  ImmediateDisplayFade(int now, int duration, bool show)
+      : ObjectMutator(-1, "objEveDisplay", now, duration, 0, 0),
+        show_(show), opacity_(show ? 0 : 255) {}
+
+  int DisplayOpacity() const override { return opacity_; }
+  ObjectMutator* Clone() const override { return new ImmediateDisplayFade(*this); }
+
+  static void Start(RLMachine& machine, GraphicsObject& object,
+                    bool show, int duration) {
+    const auto* active = object.FindObjectMutator(-1, "objEveDisplay");
+    if (active) {
+      const auto* fade = dynamic_cast<const ImmediateDisplayFade*>(active);
+      // Preserve all other display events and never restart a repeated target.
+      if (!fade || fade->show_ == show) return;
+      object.EndObjectMutatorMatching(machine, -1, "objEveDisplay", 0);
+    } else if (bool(object.visible()) == show) {
+      return;
+    }
+    object.AddObjectMutator(std::unique_ptr<ObjectMutator>(
+        new ImmediateDisplayFade(machine.system().event().GetTicks(), duration, show)));
+    object.SetVisible(true);
+    machine.system().graphics().mark_object_state_as_dirty();
+  }
+
+ private:
+  void PerformSetting(RLMachine& machine, GraphicsObject& object) override {
+    const int progress = GetValueForTime(machine, 0, 255);
+    opacity_ = show_ ? progress : 255 - progress;
+    object.SetVisible(true);
+  }
+
+  void SetToEnd(RLMachine&, GraphicsObject& object) override {
+    object.SetVisible(show_);
+  }
+
+  bool show_;
+  int opacity_;
+};
+
 struct objEveDisplay_2 : public RLOp_Void_9<IntConstant_T,
                                             IntConstant_T,
                                             IntConstant_T,
@@ -610,12 +653,9 @@ struct objEveDisplay_2 : public RLOp_Void_9<IntConstant_T,
                   int move_len_x,
                   int move_len_y) {
     GraphicsObject& object = GetGraphicsObject(machine, this, obj);
-    // Repeated immediate fade-outs (LBEX TIME) must not resurrect a
-    // hidden object. Keep delayed transitions, moves and active events.
-    if (!display && !delay && duration_time > 0 && tr_mod && !move_mod &&
-        !disp_event_mod && !object.visible() &&
-        !object.IsMutatorRunningMatching(-1, "objEveDisplay")) {
-      object.SetAlpha(0);
+    if (!delay && duration_time > 0 && tr_mod == 1 && !move_mod &&
+        !disp_event_mod) {
+      ImmediateDisplayFade::Start(machine, object, display != 0, duration_time);
       return;
     }
     unsigned int creation_time = machine.system().event().GetTicks();

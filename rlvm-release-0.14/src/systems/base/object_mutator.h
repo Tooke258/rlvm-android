@@ -43,6 +43,9 @@ class ObjectMutator {
                 int type);
   virtual ~ObjectMutator();
 
+  // A display fade modulates the rendered opacity, leaving script alpha intact.
+  virtual int DisplayOpacity() const { return 255; }
+
   int repr() const { return repr_; }
   const std::string& name() const { return name_; }
 

@@ -393,6 +393,10 @@ int GraphicsObject::GetComputedAlpha() const {
   int alpha = impl_->alpha_;
   for (int i = 0; i < 8; ++i)
     alpha = (alpha * impl_->adjust_alpha_[i]) / 255;
+  for (const auto& mutator : object_mutators_) {
+    const int opacity = mutator->DisplayOpacity();
+    if (opacity != 255) alpha = (alpha * opacity) / 255;
+  }
   return alpha;
 }
 
@@ -809,14 +813,18 @@ void GraphicsObject::AddObjectMutator(std::unique_ptr<ObjectMutator> mutator) {
   object_mutators_.push_back(std::move(mutator));
 }
 
+const ObjectMutator* GraphicsObject::FindObjectMutator(
+    int repno, const std::string& name) const {
+  for (const auto& mutator : object_mutators_) {
+    if (mutator->OperationMatches(repno, name))
+      return mutator.get();
+  }
+  return nullptr;
+}
+
 bool GraphicsObject::IsMutatorRunningMatching(int repno,
                                               const std::string& name) {
-  for (auto const& mutator : object_mutators_) {
-    if (mutator->OperationMatches(repno, name))
-      return true;
-  }
-
-  return false;
+  return FindObjectMutator(repno, name) != nullptr;
 }
 
 void GraphicsObject::EndObjectMutatorMatching(RLMachine& machine,
