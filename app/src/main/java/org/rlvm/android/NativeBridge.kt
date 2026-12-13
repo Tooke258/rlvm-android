@@ -130,5 +130,7 @@ object NativeBridge {
      * 把当前帧复制到 [buffer]（需为直接缓冲区，容量 >= 宽*高*4，RGBA8888）。
      * 返回帧序号；与上次相同表示没有新帧。失败返回 -1。
      */
-    external fun copyFrameToBuffer(buffer: java.nio.ByteBuffer): Int
+    external fun copyFrameToBuffer(
+        buffer: java.nio.ByteBuffer, expectedSize: Int, lastSerial: Int
+    ): Int
 }

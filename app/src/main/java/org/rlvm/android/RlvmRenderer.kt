@@ -138,6 +138,8 @@ class RlvmRenderer : GLSurfaceView.Renderer {
         val textures = IntArray(1)
         GLES30.glGenTextures(1, textures, 0)
         texture = textures[0]
+        // A recreated GL context has no texture contents, even on a paused frame.
+        lastSerial = -1
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture)
         // 画面尺寸通常不是 2 的幂，必须用 CLAMP + LINEAR，否则会被当作 mipmap 不完整。
         GLES30.glTexParameteri(
@@ -173,7 +175,7 @@ class RlvmRenderer : GLSurfaceView.Renderer {
         // 每帧都要检查：GL 线程启动时引擎可能还没有产出任何帧，
         // 而帧是在引擎线程上陆续产生的。函数内部会判断有无新帧。
         uploadFrameIfChanged()
-        if (frameWidth == 0 || frameHeight == 0) return
+        if (lastSerial < 0) return
 
         GLES30.glUseProgram(program)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
@@ -225,7 +227,7 @@ class RlvmRenderer : GLSurfaceView.Renderer {
         }
 
         val buffer = pixels ?: return
-        val serial = NativeBridge.copyFrameToBuffer(buffer)
+        val serial = NativeBridge.copyFrameToBuffer(buffer, packed, lastSerial)
         if (serial < 0 || serial == lastSerial) return
         lastSerial = serial
 

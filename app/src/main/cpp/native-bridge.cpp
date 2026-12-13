@@ -828,7 +828,8 @@ void CaptureFrame(AndroidGraphicsSystem& graphics) {
   g_frame_pixels.assign(frame->pixels(), frame->pixels() + count);
   g_frame_width = size.width();
   g_frame_height = size.height();
-  ++g_frame_serial;
+  // JNI uses negative values for errors and texture invalidation.
+  g_frame_serial = (g_frame_serial + 1u) & 0x7fffffffu;
 
   // 非黑像素数：用于区分「引擎产出的帧本身是空的」与「呈现环节没显示出来」。
   // 帧日志可以按间隔抽样：逐帧输出在长时间运行时会淹没真正重要的诊断信息。
@@ -2025,6 +2026,8 @@ void RunEngineOn(System& system,
   TakeGraphicsBlitStats();
   g_stop_requested.store(false);
   int executed = 0;
+  unsigned last_capture = 0;
+  unsigned render_passes = 0;
   int frames_presented = 0;
   // 节拍器状态：目标时刻按固定周期递增；落后时不补帧（避免积压后猛跑）。
   std::chrono::microseconds frame_period(0);
@@ -2084,8 +2087,13 @@ void RunEngineOn(System& system,
       // 仅渲染轮次也必须尊重 Effect 的绘制权，直接抓取它提交的帧。
       if (!logic_due && graphics->is_responsible_for_update())
         graphics->Refresh(nullptr);
-      CaptureFrame(*graphics);
-      ++frames_presented;
+      // Effects and dirty-gated passes can leave the published frame unchanged.
+      // Count loop passes separately so the memory guard still runs on waits.
+      if (graphics->frame_count() != last_capture) {
+        CaptureFrame(*graphics);
+        last_capture = graphics->frame_count();
+        ++frames_presented;
+      }
     }
     // 节拍器：把「一帧的墙钟时长」钉在 1/frame_hz 上（见 diag.frame_hz 的说明）。
     if (diag.frame_hz > 0) {
@@ -2099,7 +2107,7 @@ void RunEngineOn(System& system,
     }
 
     // 进度日志：定位「跑很久但没有输出」这类问题。
-    if (frames_presented % 60 == 0) {
+    if (++render_passes % 60 == 0) {
       __android_log_print(ANDROID_LOG_INFO, kLogTag,
                           "progress: frames=%d instructions=%d elapsed=%ums rss=%ldkB logic_ticks=%d",
                           frames_presented, executed,
@@ -2130,7 +2138,7 @@ void RunEngineOn(System& system,
 
     // 音频在运行期的周期性证据：active_channels>0 表示游戏自己点的 BGM 还在播；
     // peak 取「本窗口内」的最大值，所以每报一次就清零，避免看成一个累计数。
-    if (frames_presented % 300 == 0) {
+    if (render_passes % 300 == 0) {
       rlvm_android::AudioEngine& audio = rlvm_android::AudioEngine::Instance();
       const rlvm_android::AudioEngine::Stats audio_stats = audio.GetStats();
       __android_log_print(ANDROID_LOG_INFO, "rlvm-audio",
@@ -2886,13 +2894,18 @@ jint GetFrameSize(JNIEnv* /*env*/, jobject /*thiz*/) {
  * 返回帧序号；缓冲区过小或暂无帧时返回 -1。
  * 序号与上次相同表示没有新帧，GL 线程据此跳过重复上传。
  */
-jint CopyFrameToBuffer(JNIEnv* env, jobject /*thiz*/, jobject buffer) {
+jint CopyFrameToBuffer(JNIEnv* env, jobject /*thiz*/, jobject buffer,
+                       jint expected_size, jint last_serial) {
   void* address = env->GetDirectBufferAddress(buffer);
   if (address == nullptr) return -1;
   const jlong capacity = env->GetDirectBufferCapacity(buffer);
 
   std::lock_guard<std::mutex> lock(g_frame_mutex);
   if (g_frame_pixels.empty()) return -1;
+  // Size and pixels must describe the same publication, even across game changes.
+  if (g_frame_width != (expected_size >> 16) ||
+      g_frame_height != (expected_size & 0xffff)) return -1;
+  if (last_serial == static_cast<jint>(g_frame_serial)) return last_serial;
   const size_t bytes = g_frame_pixels.size() * sizeof(uint32_t);
   if (capacity < static_cast<jlong>(bytes)) return -1;
 
@@ -2943,7 +2956,7 @@ const JNINativeMethod kNativeMethods[] = {
     {"runScenarioSaf", "(I)Ljava/lang/String;",
      reinterpret_cast<void*>(RunScenarioSaf)},
     {"getFrameSize", "()I", reinterpret_cast<void*>(GetFrameSize)},
-    {"copyFrameToBuffer", "(Ljava/nio/ByteBuffer;)I",
+    {"copyFrameToBuffer", "(Ljava/nio/ByteBuffer;II)I",
      reinterpret_cast<void*>(CopyFrameToBuffer)},
 };
 

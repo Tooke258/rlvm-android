@@ -1,0 +1,2 @@
+{"content":"PT_STOP00 对象 213 初始隐藏。脚本 intD[760]%120<60 时根据 intD[94] 设置显示，否则隐藏，渐变 1000ms。AddObjectMutator 忽略同名运行中事件，可能延后反向请求，持续逐轮隐藏应在旧事件完成后重新生效。保留依赖此行为的其他游戏语义，尚不能据此解释永久残留。","date":"2026-12-13","type":"analysis"}
+{"content":"按 EndFrame 计数抓帧，保留按轮次触发内存保护，JNI 校验帧尺寸并跳过相同序号复制，GL 重建纹理重置序号。提取真实 CopyFrameToBuffer 在模拟 JNI 下通过空帧、120 次同帧、强制重取、错尺寸、容量和序号回绕测试。javap 核对签名，离线 assembleDebug 双 ABI 通过。未操作设备。","date":"2026-12-13","type":"verification"}
